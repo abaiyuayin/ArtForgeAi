@@ -177,7 +177,7 @@
 
         <div class="border-t border-af-rule px-2.5 py-2 flex items-center justify-between">
 
-          <span v-if="!sidebarCollapsed" class="text-[11px] text-af-muted px-2.5">v0.5</span>
+          <span v-if="!sidebarCollapsed" class="text-[11px] text-af-muted px-2.5">v0.7</span>
 
           <button class="p-1 rounded text-af-muted hover:text-af-ink hover:bg-af-surface-hover transition-colors group ml-auto" @click="sidebarCollapsed = !sidebarCollapsed">
 
