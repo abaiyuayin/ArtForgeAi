@@ -64,7 +64,7 @@ describe('matting utils', () => {
     const out = applyMattingParams(img, {
       mode: 'global', key: '#00ff00', tolerance: 30,
       feather: 0, edge: 0, clusters: 2,
-      brightness: 0, contrast: 0, saturation: 0,
+      brightness: 0, contrast: 0, saturation: 0, despill: 0, colorSpread: 0,
     })
     expect(out.data[3]).toBe(0)
   })

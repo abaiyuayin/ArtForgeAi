@@ -2,13 +2,16 @@
 // 两种模式：
 //   1. 多图上传：单页面流程（上传→合成设置→预览→导出）
 //   2. 精灵图裁剪：三步流程（1.上传裁剪提取 2.处理帧 3.导出）
-import { ref, reactive, computed, nextTick, watch, inject } from 'vue'
+import { ref, reactive, computed, nextTick, watch, inject, onMounted, onUnmounted } from 'vue'
 import { loadImage, formatBytes, dataUrlToBlob, compressionQuality, generateExportPreview, downloadExport } from '../../utils/export'
 import { fileToDataUrl } from '../../composables/useLibrary'
+// 精灵图透明边缘检测与裁剪（去除空白功能）
+import { trimSpriteSheetByCells } from '../../utils/spriteBounds'
 
 import UploadZone from '../components/UploadZone.vue'
 import HelpBtn from '../components/HelpBtn.vue'
 import FrameEditor from '../components/FrameEditor.vue'
+import SpriteEditorModal from '../components/SpriteEditorModal.vue'
 
 const t = inject<(key: string) => string>('t', (key) => key)
 const emit = defineEmits<{
@@ -35,6 +38,7 @@ interface FrameItem {
   originalUrl?: string
   mattingParams?: any | null
   erasedRegions?: ErasedRegion[]
+  isCopy?: boolean // 标记为复制帧（Ctrl+点击复制）
 }
 
 // ============ 共享状态 ============
@@ -321,6 +325,22 @@ async function downloadImagesSpriteExport(fmt: 'sprite' | 'sprite-zip' | 'sprite
 
 // 应用多图上传导出尺寸预设
 function applyImagesExportPreset() {
+  // 关键：新增 'original' 选项，将导出尺寸还原为图片原始尺寸
+  // 通过异步加载第一张图片获取原始尺寸（多图通常尺寸一致）
+  if (sprite.exportPreset === 'original') {
+    const firstImg = sprite.images[0]
+    if (firstImg && firstImg.url) {
+      const img = new Image()
+      img.onload = () => {
+        if (img.naturalWidth && img.naturalHeight) {
+          sprite.exportW = img.naturalWidth
+          sprite.exportH = img.naturalHeight
+        }
+      }
+      img.src = firstImg.url
+    }
+    return
+  }
   const presets: Record<string, [number, number]> = {
     '64x64': [64, 64], '128x128': [128, 128], '256x256': [256, 256],
     '256x455': [256, 455], '512x512': [512, 512], '512x910': [512, 910],
@@ -355,7 +375,7 @@ const spriteSheet = reactive({
   step: 1, // 当前流程步骤：1=上传裁剪 2=处理帧 3=导出
   url: '',          // 精灵图源 URL
   cols: 4,         // 裁剪列数
-  rows: 4,         // 裁剪行数
+  rows: 0,         // 裁剪行数（0=自动，按正方形单元格推算）
   name: '',        // 文件名
 
   // 提取后的帧列表
@@ -367,11 +387,25 @@ const spriteSheet = reactive({
   // 导出设置
   export: {
     format: 'sprite' as 'sprite' | 'zip' | 'gif' | 'video',
-    cols: 4, w: 128, h: 128,
+    cols: 4, rows: 0, w: 128, h: 128,
     compression: 'none' as 'none' | 'low' | 'medium' | 'high',
     delay: 100, name: 'sprite_frames',
     preset: 'custom',
     preview: '', sizeEstimate: '',
+  },
+
+  // 归一化设置（可选启用）：解决不同角色精灵图大小不一的问题
+  normalize: {
+    enabled: false,              // 是否启用归一化
+    mode: 'uniform' as 'uniform' | 'baseline',  // 归一化模式：uniform=统一画布+trim，baseline=基准线缩放
+    canvasW: 128,                // 统一画布宽
+    canvasH: 128,                // 统一画布高
+    scaleMode: 'max' as 'max' | 'fit' | 'custom',  // 缩放基准
+    customScale: 1,              // scaleMode='custom' 时使用
+    align: 'bottom-center' as 'bottom-center' | 'center' | 'top-center',  // 对齐方式
+    padding: 0,                 // 画布边距
+    baselineY: 120,              // 基准线 Y 坐标（baseline 模式下脚底对齐到此线）
+    targetHeight: 64,            // 目标内容高度（baseline 模式下等比缩放到此高度）
   },
 })
 
@@ -443,7 +477,11 @@ async function drawSpriteSlicePreview() {
   if (!c || !spriteSheet.url) return
   const img = await loadImage(spriteSheet.url)
   const cols = spriteSheet.cols
-  const rows = spriteSheet.rows
+  // 行数：用户指定时用用户值；rows=0 时按正方形单元格推算（cellH=cellW）
+  const cellW0 = Math.max(1, Math.floor(img.naturalWidth / cols))
+  const rows = spriteSheet.rows > 0
+    ? spriteSheet.rows
+    : Math.max(1, Math.ceil(img.naturalHeight / cellW0))
   // 画布尺寸限制最大 600px 宽度，保持比例
   const maxW = 600
   const scale = Math.min(1, maxW / img.naturalWidth)
@@ -485,9 +523,15 @@ async function sliceSpriteSheet() {
   try {
     const img = await loadImage(spriteSheet.url)
     const cols = spriteSheet.cols
-    const rows = spriteSheet.rows
-    const cellW = Math.floor(img.naturalWidth / cols)
-    const cellH = Math.floor(img.naturalHeight / rows)
+    const cellW = Math.max(1, Math.floor(img.naturalWidth / cols))
+    // 行数：用户指定时用用户值；rows=0 时按正方形单元格推算（cellH=cellW）
+    const rows = spriteSheet.rows > 0
+      ? spriteSheet.rows
+      : Math.max(1, Math.ceil(img.naturalHeight / cellW))
+    // 行高：用户指定行数时按 h/rows 算；否则等于 cellW（正方形）
+    const cellH = spriteSheet.rows > 0
+      ? Math.max(1, Math.floor(img.naturalHeight / rows))
+      : cellW
     const frames: FrameItem[] = []
     // 按行优先顺序裁剪每个单元格
     for (let r = 0; r < rows; r++) {
@@ -550,10 +594,10 @@ function drawFramePreview() {
   img0.src = spriteSheet.frames[0].url
 }
 
-// 绘制单帧预览
-function drawFrameSingle(idx: number) {
+// 绘制单帧预览：接收帧图片 URL 直接绘制
+function drawFrameSingle(url: string) {
   const c = framePreviewCanvas.value
-  if (!c || !spriteSheet.frames.length) return
+  if (!c) return
   const { ctx, rect } = setupSpriteCanvasSize(c)
   ctx.fillStyle = '#0e0e14'
   ctx.fillRect(0, 0, rect.width, rect.height)
@@ -563,14 +607,23 @@ function drawFrameSingle(idx: number) {
     const w = img.width * scale, h = img.height * scale
     ctx.drawImage(img, (rect.width - w) / 2, (rect.height - h) / 2, w, h)
   }
-  img.src = spriteSheet.frames[idx].url
+  img.src = url
 }
 
-// 动画循环
+// 预览所使用的帧列表（选中帧优先，无选中则用全部帧）
+const previewFrames = computed(() => {
+  const selected = spriteSheet.frames.filter(f => f.selected)
+  return selected.length ? selected : spriteSheet.frames
+})
+
+// 动画循环：播放选中的帧（无选中则播放全部）
 function playFrameLoop() {
-  if (!spriteSheet.playing || !spriteSheet.frames.length) return
-  drawFrameSingle(spriteSheet.animFrame)
-  spriteSheet.animFrame = (spriteSheet.animFrame + 1) % spriteSheet.frames.length
+  if (!spriteSheet.playing) return
+  const frames = previewFrames.value
+  if (!frames.length) { spriteSheet.playing = false; return }
+  if (spriteSheet.animFrame >= frames.length) spriteSheet.animFrame = 0
+  drawFrameSingle(frames[spriteSheet.animFrame].url)
+  spriteSheet.animFrame = (spriteSheet.animFrame + 1) % frames.length
   frameAnimTimer = setTimeout(playFrameLoop, 1000 / spriteSheet.previewFps)
 }
 
@@ -581,8 +634,7 @@ function toggleFramePreview() {
     if (frameAnimTimer) { clearTimeout(frameAnimTimer); frameAnimTimer = null }
     drawFramePreview()
   } else {
-    const selected = spriteSheet.frames.filter(f => f.selected)
-    if (!selected.length) return
+    if (!previewFrames.value.length) return
     spriteSheet.playing = true
     spriteSheet.animFrame = 0
     playFrameLoop()
@@ -637,31 +689,47 @@ async function detectSimilarFrames() {
   setStatus(t('detectDone'))
 }
 
-// 帧缩略图点击：Shift 连续选中，普通点击打开编辑器
+// 帧缩略图点击：Ctrl=复制帧、Alt=删除帧、Shift=连续选中、普通点击=打开编辑器
 function handleFrameClick(i: number, e: MouseEvent) {
+  // Ctrl+点击：复制当前帧插入到下一帧
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault()
+    pushFrameHistory()
+    const cur = spriteSheet.frames[i]
+    spriteSheet.frames.splice(i + 1, 0, { ...cur, selected: false, similarGroup: -1, originalUrl: cur.originalUrl || cur.url, isCopy: true } as FrameItem)
+    toast(t('frameCopied') || '已复制帧', 'success')
+    return
+  }
+  // Alt+点击：删除当前帧
+  if (e.altKey) {
+    e.preventDefault()
+    pushFrameHistory()
+    spriteSheet.frames.splice(i, 1)
+    toast(t('frameDeleted') || '已删除帧', 'success')
+    return
+  }
   if (e.shiftKey && lastFrameClickIndex.value >= 0) {
     const start = Math.min(lastFrameClickIndex.value, i)
     const end = Math.max(lastFrameClickIndex.value, i)
-    const targetState = !spriteSheet.frames[i].selected
-    for (let idx = start; idx <= end; idx++) spriteSheet.frames[idx].selected = targetState
+    // shift：范围内全部选中（不 toggle，避免取消混乱）
+    for (let idx = start; idx <= end; idx++) spriteSheet.frames[idx].selected = true
     lastFrameClickIndex.value = i
     return
   }
-  lastFrameClickIndex.value = i
+  // 普通点击：打开编辑器
   openFrameEditor(i)
 }
 
-// 帧复选框点击
+// 帧复选框点击：Shift=连续选中/取消（根据当前帧状态决定）、普通=toggle
+// 普通点击让 v-model 自然 toggle，Shift 范围操作 preventDefault 由代码控制
 function onFrameCheckboxClick(i: number, e: MouseEvent) {
   const shift = e.shiftKey
-  if (shift && lastFrameClickIndex.value >= 0) {
+  if (shift && lastFrameClickIndex.value >= 0 && lastFrameClickIndex.value !== i) {
     e.preventDefault()
-    const targetState = !spriteSheet.frames[i].selected
     const start = Math.min(lastFrameClickIndex.value, i)
     const end = Math.max(lastFrameClickIndex.value, i)
-    for (let idx = start; idx <= end; idx++) spriteSheet.frames[idx].selected = targetState
-  } else {
-    spriteSheet.frames[i].selected = !spriteSheet.frames[i].selected
+    const shouldSelect = !spriteSheet.frames[i].selected
+    for (let idx = start; idx <= end; idx++) spriteSheet.frames[idx].selected = shouldSelect
   }
   lastFrameClickIndex.value = i
 }
@@ -692,12 +760,52 @@ function confirmExport() {
 
 // 应用导出尺寸预设
 function applyExportPreset() {
+  // 关键：新增 'original' 选项，将导出尺寸还原为精灵图原始尺寸
+  // 通过异步加载精灵图源 URL 获取原始宽高
+  if (spriteSheet.export.preset === 'original') {
+    if (spriteSheet.url) {
+      const img = new Image()
+      img.onload = () => {
+        if (img.naturalWidth && img.naturalHeight) {
+          spriteSheet.export.w = img.naturalWidth
+          spriteSheet.export.h = img.naturalHeight
+        }
+      }
+      img.src = spriteSheet.url
+    }
+    return
+  }
   const presets: Record<string, [number, number]> = {
     '64x64': [64, 64], '128x128': [128, 128], '256x256': [256, 256],
     '256x455': [256, 455], '512x512': [512, 512], '512x910': [512, 910],
   }
   const p = presets[spriteSheet.export.preset]
   if (p) { spriteSheet.export.w = p[0]; spriteSheet.export.h = p[1] }
+}
+
+// 构建归一化选项（启用时按模式返回对应结构，未启用返回 undefined）
+function buildNormalizeOpts() {
+  if (!spriteSheet.normalize.enabled) return undefined
+  if (spriteSheet.normalize.mode === 'baseline') {
+    // 基准线缩放模式
+    return {
+      mode: 'baseline' as const,
+      canvasW: spriteSheet.normalize.canvasW,
+      canvasH: spriteSheet.normalize.canvasH,
+      targetHeight: spriteSheet.normalize.targetHeight,
+      baselineY: spriteSheet.normalize.baselineY,
+    }
+  }
+  // 统一画布模式（默认）
+  return {
+    mode: 'uniform' as const,
+    canvasW: spriteSheet.normalize.canvasW,
+    canvasH: spriteSheet.normalize.canvasH,
+    scaleMode: spriteSheet.normalize.scaleMode,
+    customScale: spriteSheet.normalize.customScale,
+    align: spriteSheet.normalize.align,
+    padding: spriteSheet.normalize.padding,
+  }
 }
 
 // 生成导出预览
@@ -709,7 +817,8 @@ async function generateExportPreviewAll() {
     const result = await generateExportPreview(
       spriteSheet.export.format as any,
       frames,
-      { w: spriteSheet.export.w, h: spriteSheet.export.h, cols: spriteSheet.export.cols, compression: spriteSheet.export.compression as any, delay: spriteSheet.export.delay }
+      { w: spriteSheet.export.w, h: spriteSheet.export.h, cols: spriteSheet.export.cols, compression: spriteSheet.export.compression as any, delay: spriteSheet.export.delay },
+      buildNormalizeOpts()
     )
     spriteSheet.export.preview = result.url
     spriteSheet.export.sizeEstimate = result.info || ''
@@ -731,7 +840,8 @@ async function downloadExportAll() {
       spriteSheet.export.format as any,
       frames,
       { w: spriteSheet.export.w, h: spriteSheet.export.h, cols: spriteSheet.export.cols, compression: spriteSheet.export.compression as any, delay: spriteSheet.export.delay },
-      spriteSheet.export.name
+      spriteSheet.export.name,
+      buildNormalizeOpts()
     )
   } catch (e) {
     setStatus('下载失败')
@@ -750,7 +860,8 @@ async function downloadSpriteExport(fmt: 'sprite' | 'sprite-zip' | 'sprite-json'
       fmt,
       frames,
       { w: spriteSheet.export.w, h: spriteSheet.export.h, cols: spriteSheet.export.cols, compression: spriteSheet.export.compression as any, delay: spriteSheet.export.delay },
-      spriteSheet.export.name
+      spriteSheet.export.name,
+      buildNormalizeOpts()
     )
   } catch (e) {
     setStatus('下载失败')
@@ -764,10 +875,166 @@ watch(() => spriteSheet.export.format, () => {
   if (spriteSheet.frames.length && spriteSheet.step === 3) generateExportPreviewAll()
 })
 
-// 当布局参数或帧数量变化时自动重绘预览
-watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
-  if (spriteSheet.step === 2 && !spriteSheet.playing) drawFramePreview()
+// 当布局参数、帧数量或选中状态变化时自动重绘预览
+watch(() => [
+  spriteSheet.export.cols,
+  spriteSheet.frames.length,
+  spriteSheet.frames.map(f => f.selected ? '1' : '0').join('')
+], () => {
+  if (spriteSheet.step !== 2) return
+  if (spriteSheet.playing) return // 播放中由循环自动刷新
+  if (!previewFrames.value.length) return
+  // 选中帧数变化后重绘静态预览
+  drawFramePreview()
 })
+
+// ============ Ctrl+Z 撤销功能 ============
+const frameHistory = ref<FrameItem[]>([])
+const MAX_HISTORY = 30
+
+function pushFrameHistory() {
+  const snapshot = spriteSheet.frames.map(f => ({ ...f }))
+  frameHistory.value.push(snapshot as any)
+  if (frameHistory.value.length > MAX_HISTORY) frameHistory.value.shift()
+}
+
+// ===== 帧拖拽排序（HTML5 Drag & Drop）=====
+// 当前正在拖拽的帧索引
+const dragIndex = ref(-1)
+// 拖拽悬停的目标帧索引（用于视觉反馈）
+const dragOverIndex = ref(-1)
+
+// 开始拖拽：记录起始索引
+function onFrameDragStart(e: DragEvent, i: number) {
+  dragIndex.value = i
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(i))
+  }
+}
+
+// 拖拽经过帧卡片：阻止默认行为以允许放置，并记录悬停索引
+function onFrameDragOver(e: DragEvent, i: number) {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dragOverIndex.value = i
+}
+
+// 放置：将拖拽的帧移动到目标位置
+function onFrameDrop(e: DragEvent, targetIndex: number, frames: any[]) {
+  e.preventDefault()
+  const fromIndex = dragIndex.value
+  if (fromIndex < 0 || fromIndex === targetIndex) return
+  // 保存历史以便 Ctrl+Z 撤销
+  pushFrameHistory()
+  // 从原位置移除并插入到目标位置
+  const [moved] = frames.splice(fromIndex, 1)
+  frames.splice(targetIndex, 0, moved)
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+}
+
+// 拖拽结束：重置状态
+function onFrameDragEnd() {
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+}
+
+function undoFrameAction() {
+  if (frameHistory.value.length === 0) return
+  const prev = frameHistory.value.pop()! as any
+  spriteSheet.frames = prev
+  toast(t('undoSuccess') || '已撤销', 'success')
+}
+
+// 全屏放大预览：点击放大按钮后弹出全屏 Modal 显示精灵图
+const fullscreenPreviewUrl = ref('')
+function openFullscreenPreview(url: string) {
+  fullscreenPreviewUrl.value = url
+}
+function closeFullscreenPreview() {
+  fullscreenPreviewUrl.value = ''
+}
+
+// 精灵图预览编辑模态框 cv 状态（cvReady 默认 true，纯 JS 实现无需加载 opencv.js）
+const cvReady = ref(true)
+const cvLoading = ref(false)
+const cvError = ref('')
+// 保存预览编辑结果：根据 url 来源判断更新哪个预览
+// 多图上传模式：sprite.exportPreview；精灵图裁剪模式：spriteSheet.export.preview
+function updateFullscreenPreview(newUrl: string) {
+  // 通过对比 url 决定更新对象
+  if (fullscreenPreviewUrl.value === sprite.exportPreview) {
+    sprite.exportPreview = newUrl
+  } else if (fullscreenPreviewUrl.value === spriteSheet.export.preview) {
+    spriteSheet.export.preview = newUrl
+  }
+  fullscreenPreviewUrl.value = newUrl
+}
+
+// 去除空白：对精灵图按帧 trim（切分网格 → 每帧去除透明边缘 → 重新排列）
+// 比整体 trim 效果更强：能去除帧与帧之间的空白
+async function trimSpritePreview(previewUrl: string, target: { preview: string; cols?: number; rows?: number }) {
+  if (!previewUrl) return
+  loading(true, '正在去除空白...')
+  try {
+    const img = await loadImage(previewUrl)
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0)
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    // 从 target 获取列数，cols 默认 4，行数自动推断
+    const cols = (target as any).cols || 4
+    const rows = (target as any).rows || 0
+    // 按帧 trim 并重新排列（保持帧在原 cell 中的相对位置，避免错位）
+    const trimmed = trimSpriteSheetByCells(imageData, cols, rows)
+    const trimCanvas = document.createElement('canvas')
+    trimCanvas.width = trimmed.width
+    trimCanvas.height = trimmed.height
+    trimCanvas.getContext('2d')!.putImageData(trimmed, 0, 0)
+    target.preview = trimCanvas.toDataURL('image/png')
+    // 反馈处理结果（含尺寸对比）
+    const oldSize = `${img.naturalWidth}×${img.naturalHeight}`
+    const newSize = `${trimmed.width}×${trimmed.height}`
+    if (oldSize === newSize) {
+      toast(`去除空白完成：${newSize}（无透明边缘可去除）`, 'info')
+    } else {
+      toast(`去除空白完成：${oldSize} → ${newSize}`, 'success')
+    }
+  } catch (e) {
+    toast('去除空白失败：' + (e as Error).message, 'error')
+  } finally {
+    loading(false)
+  }
+}
+
+// 多图模式去除空白：sprite.exportPreview 是直接字符串属性，用 holder 中转后写回
+// 多图模式每张图独立，cols=1 表示整图作为一个单元 trim
+async function trimMultiImagePreview() {
+  if (!sprite.exportPreview) return
+  const holder = { preview: sprite.exportPreview, cols: 1 }
+  await trimSpritePreview(sprite.exportPreview, holder)
+  sprite.exportPreview = holder.preview
+}
+
+function onKeydown(e: KeyboardEvent) {
+  // ESC 关闭全屏放大预览
+  if (e.key === 'Escape' && fullscreenPreviewUrl.value) {
+    closeFullscreenPreview()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && spriteSheet.step === 2) {
+    const tag = (e.target as HTMLElement)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    e.preventDefault()
+    undoFrameAction()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
@@ -846,6 +1113,7 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
           <div class="form-group"><label class="form-label">{{ t('preset') }}</label>
             <select v-model="sprite.exportPreset" class="form-select" @change="applyImagesExportPreset">
               <option value="custom">{{ t('custom') }}</option>
+              <option value="original">原尺寸</option>
               <option value="64x64">64x64</option>
               <option value="128x128">128x128</option>
               <option value="256x256">256x256</option>
@@ -876,8 +1144,8 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
 
     <!-- 右侧：预览画布 -->
     <div class="w-80 shrink-0 self-start flex flex-col gap-2.5">
-      <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden relative min-h-[400px]">
-        <canvas ref="spritePreviewCanvas" class="max-w-full max-h-full"></canvas>
+      <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden relative h-[400px]">
+        <canvas ref="spritePreviewCanvas" class="block w-full h-full"></canvas>
       </div>
       <div class="form-group !mb-0 py-2">
         <label class="form-label text-sm">{{ t('previewFps') }}</label>
@@ -892,7 +1160,15 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
 
   <!-- 导出预览 -->
   <div v-if="sprite.exportPreview" class="bg-af-bg border border-af-rule rounded-lg p-3.5">
-    <div class="panel-title">{{ t('exportPreview') }}</div>
+    <div class="panel-title flex items-center justify-between">
+      <span>{{ t('exportPreview') }}</span>
+      <!-- 多图模式预览操作按钮：仅当存在图片预览时显示 -->
+      <div v-if="sprite.exportPreview && sprite.exportFormat !== 'zip' && sprite.exportFormat !== 'video'" class="flex gap-2">
+        <button class="btn-secondary btn-sm" @click="openFullscreenPreview(sprite.exportPreview)" title="放大预览">🔍 放大预览</button>
+        <!-- 去除空白功能已隐藏（按需恢复：删除下面 v-if="false" 即可） -->
+        <button v-if="false" class="btn-secondary btn-sm" @click="trimMultiImagePreview" title="去除空白">{{ t('trimFrames') }}</button>
+      </div>
+    </div>
     <div class="preview-box min-h-[320px]">
       <video v-if="sprite.exportFormat === 'video' && sprite.exportPreview" :src="sprite.exportPreview" controls class="max-w-full max-h-[60vh] mx-auto"></video>
       <img v-else-if="sprite.exportPreview && sprite.exportFormat !== 'zip'" :src="sprite.exportPreview" class="max-w-full max-h-[60vh] mx-auto">
@@ -922,7 +1198,7 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
       <div class="form-row">
         <div class="form-group"><label class="form-label">{{ t('filename') }}</label><input :value="spriteSheet.name" readonly class="form-input" /></div>
         <div class="form-group"><label class="form-label">{{ t('sliceCols') }}</label><input v-model.number="spriteSheet.cols" type="number" min="1" class="form-input" /></div>
-        <div class="form-group"><label class="form-label">{{ t('sliceRows') }}</label><input v-model.number="spriteSheet.rows" type="number" min="1" class="form-input" /></div>
+        <div class="form-group flex items-center gap-2"><span class="text-[11px] text-af-muted">行数自动</span></div>
       </div>
 
       <div>
@@ -960,12 +1236,18 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
         </div>
         <div class="grid grid-cols-7 gap-2.5">
           <div v-for="(f,i) in spriteSheet.frames" :key="i"
+            draggable="true"
+            @dragstart="onFrameDragStart($event, i)"
+            @dragover="onFrameDragOver($event, i)"
+            @drop="onFrameDrop($event, i, spriteSheet.frames)"
+            @dragend="onFrameDragEnd"
             class="bg-af-surface border rounded-md overflow-hidden cursor-pointer relative transition-all hover:border-af-accent"
-            :class="f.selected ? 'border-af-accent' : 'border-af-rule'"
+            :class="[f.selected ? 'border-af-accent' : 'border-af-rule', dragIndex === i ? 'opacity-50' : '', dragOverIndex === i && dragIndex !== -1 && dragIndex !== i ? 'ring-2 ring-af-accent scale-105' : '']"
             :style="similarFrameStyle(f.similarGroup)"
             @click="handleFrameClick(i, $event)">
-            <input type="checkbox" :checked="f.selected" class="absolute top-2 left-2 w-7 h-7 z-10 accent-af-accent cursor-pointer" @click.stop="onFrameCheckboxClick(i, $event)">
+            <input type="checkbox" v-model="f.selected" class="absolute top-2 left-2 w-7 h-7 z-10 accent-af-accent cursor-pointer" @click.stop="onFrameCheckboxClick(i, $event)">
             <div v-if="f.similarGroup !== -1" class="absolute top-0 left-0 right-0 h-1.5 z-10" :style="{ background: similarColors[f.similarGroup % similarColors.length] }"></div>
+            <div v-if="f.isCopy" class="absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 text-[10px] rounded bg-amber-500/90 text-white font-bold">复制</div>
             <img :src="f.url" class="w-full object-contain bg-[#0e0e14]">
             <div class="px-2 py-1 text-[11px] text-af-muted flex justify-between">
               <span>#{{ i+1 }}</span>
@@ -977,8 +1259,8 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
 
       <!-- 右侧：预览画布 + 播放/导出按钮 -->
       <div class="w-80 shrink-0 self-start flex flex-col gap-2.5">
-        <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden relative min-h-[400px]">
-          <canvas ref="framePreviewCanvas" class="max-w-full max-h-full"></canvas>
+        <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden relative h-[400px]">
+          <canvas ref="framePreviewCanvas" class="block w-full h-full"></canvas>
         </div>
         <div class="form-group !mb-0 py-2">
           <label class="form-label text-sm">{{ t('previewFps') }}</label>
@@ -1011,6 +1293,9 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
           <label class="form-label">{{ t('spriteCols') }}</label>
           <input v-model.number="spriteSheet.export.cols" type="number" min="1" class="form-input" />
         </div>
+        <div v-if="spriteSheet.export.format === 'sprite' || spriteSheet.export.format === 'zip'" class="form-group flex items-center gap-2 self-end">
+          <span class="text-[11px] text-af-muted">行数自动</span>
+        </div>
       </div>
 
       <div class="panel-title mt-2">{{ t('exportSize') }}</div>
@@ -1018,6 +1303,7 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
         <div class="form-group"><label class="form-label">{{ t('preset') }}</label>
           <select v-model="spriteSheet.export.preset" class="form-select" @change="applyExportPreset">
             <option value="custom">{{ t('custom') }}</option>
+            <option value="original">原尺寸</option>
             <option value="64x64">64x64</option>
             <option value="128x128">128x128</option>
             <option value="256x256">256x256</option>
@@ -1043,6 +1329,64 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
         <div class="form-group"><label class="form-label">{{ t('filename') }}</label><input v-model="spriteSheet.export.name" class="form-input" @focus="selectOnFocus($event)" @keydown="handleExportNameKeydown($event)"></div>
       </div>
 
+      <!-- 归一化选项面板（仅精灵图格式显示）：解决不同角色精灵图大小不一的问题 -->
+      <div v-if="spriteSheet.export.format === 'sprite'" class="mt-3 p-3 border border-af-rule rounded-lg bg-af-surface">
+        <div class="flex items-center gap-2 mb-2">
+          <input type="checkbox" v-model="spriteSheet.normalize.enabled" class="w-4 h-4 accent-af-accent" />
+          <span class="text-sm font-medium text-af-ink">{{ t('normalizeTitle') }}</span>
+          <HelpBtn :text="t('normalizeHelp')" />
+        </div>
+        <template v-if="spriteSheet.normalize.enabled">
+          <!-- 归一化模式选择 -->
+          <div class="form-row">
+            <div class="form-group"><label class="form-label">{{ t('normalizeMode') }}</label>
+              <select v-model="spriteSheet.normalize.mode" class="form-select">
+                <option value="uniform">{{ t('normalizeModeUniform') }}</option>
+                <option value="baseline">{{ t('normalizeModeBaseline') }}</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 统一画布模式参数 -->
+          <template v-if="spriteSheet.normalize.mode === 'uniform'">
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">{{ t('normalizeCanvasW') }}</label><input v-model.number="spriteSheet.normalize.canvasW" type="number" min="1" class="form-input" /></div>
+              <div class="form-group"><label class="form-label">{{ t('normalizeCanvasH') }}</label><input v-model.number="spriteSheet.normalize.canvasH" type="number" min="1" class="form-input" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">{{ t('normalizeScaleMode') }}</label>
+                <select v-model="spriteSheet.normalize.scaleMode" class="form-select">
+                  <option value="max">{{ t('normalizeScaleMax') }}</option>
+                  <option value="fit">{{ t('normalizeScaleFit') }}</option>
+                  <option value="custom">{{ t('normalizeScaleCustom') }}</option>
+                </select>
+              </div>
+              <div v-if="spriteSheet.normalize.scaleMode === 'custom'" class="form-group"><label class="form-label">{{ t('normalizeCustomScale') }}</label><input v-model.number="spriteSheet.normalize.customScale" type="number" min="0.1" step="0.1" class="form-input" /></div>
+              <div class="form-group"><label class="form-label">{{ t('normalizeAlign') }}</label>
+                <select v-model="spriteSheet.normalize.align" class="form-select">
+                  <option value="bottom-center">{{ t('normalizeAlignBottom') }}</option>
+                  <option value="center">{{ t('normalizeAlignCenter') }}</option>
+                  <option value="top-center">{{ t('normalizeAlignTop') }}</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label">{{ t('normalizePadding') }}</label><input v-model.number="spriteSheet.normalize.padding" type="number" min="0" class="form-input" /></div>
+            </div>
+          </template>
+
+          <!-- 基准线缩放模式参数 -->
+          <template v-if="spriteSheet.normalize.mode === 'baseline'">
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">{{ t('normalizeCanvasW') }}</label><input v-model.number="spriteSheet.normalize.canvasW" type="number" min="1" class="form-input" /></div>
+              <div class="form-group"><label class="form-label">{{ t('normalizeCanvasH') }}</label><input v-model.number="spriteSheet.normalize.canvasH" type="number" min="1" class="form-input" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">{{ t('normalizeTargetHeight') }}</label><input v-model.number="spriteSheet.normalize.targetHeight" type="number" min="1" class="form-input" /></div>
+              <div class="form-group"><label class="form-label">{{ t('normalizeBaselineY') }}</label><input v-model.number="spriteSheet.normalize.baselineY" type="number" min="0" class="form-input" /></div>
+            </div>
+          </template>
+        </template>
+      </div>
+
       <div v-if="spriteSheet.export.sizeEstimate" class="text-xs text-af-muted mt-2">{{ t('estSize') }}: {{ spriteSheet.export.sizeEstimate }}</div>
 
       <div class="flex gap-2 mt-3 flex-wrap">
@@ -1057,7 +1401,15 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
     </div>
 
     <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
-      <div class="panel-title">{{ t('exportPreview') }}</div>
+      <div class="panel-title flex items-center justify-between">
+        <span>{{ t('exportPreview') }}</span>
+        <!-- 裁剪模式预览操作按钮：仅当存在图片预览时显示 -->
+        <div v-if="spriteSheet.export.preview && spriteSheet.export.format !== 'zip' && spriteSheet.export.format !== 'video'" class="flex gap-2">
+          <button class="btn-secondary btn-sm" @click="openFullscreenPreview(spriteSheet.export.preview)" title="放大预览">🔍 放大预览</button>
+          <!-- 去除空白功能已隐藏（按需恢复：删除下面 v-if="false" 即可） -->
+          <button v-if="false" class="btn-secondary btn-sm" @click="trimSpritePreview(spriteSheet.export.preview, spriteSheet.export)" title="去除空白">{{ t('trimFrames') }}</button>
+        </div>
+      </div>
       <div class="preview-box min-h-[320px]">
         <video v-if="spriteSheet.export.format === 'video' && spriteSheet.export.preview" ref="exportPreviewVideo" :src="spriteSheet.export.preview" controls class="max-w-full max-h-[60vh] mx-auto"></video>
         <img v-else-if="spriteSheet.export.preview && spriteSheet.export.format !== 'zip'" :src="spriteSheet.export.preview" class="max-w-full max-h-[60vh] mx-auto">
@@ -1081,6 +1433,16 @@ watch(() => [spriteSheet.export.cols, spriteSheet.frames.length], () => {
       </div>
     </div>
   </Teleport>
+
+  <!-- 全屏放大预览 Modal（含自由画布编辑功能）：点击放大按钮或 ESC 关闭 -->
+  <SpriteEditorModal
+    :url="fullscreenPreviewUrl"
+    :cv-ready="cvReady"
+    :cv-loading="cvLoading"
+    :cv-error="cvError"
+    @close="closeFullscreenPreview"
+    @update="updateFullscreenPreview"
+  />
 </div>
 </div>
 </template>

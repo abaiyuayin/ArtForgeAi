@@ -1,8 +1,10 @@
 <script setup lang="ts">// GifToFramesPage：从 WorkspaceView.vue 抽取的独立页面组件
-import { ref, reactive, computed, nextTick, watch, inject } from 'vue'
+import { ref, reactive, computed, nextTick, watch, inject, onMounted, onUnmounted } from 'vue'
 import { loadImage, generateExportPreview, downloadExport } from '../../utils/export'
 import { dataUrlToFile, useLibrarySaver } from '../../composables/useLibrary'
 import { estimateFrameCount } from '../../utils/videoCrop'
+// 精灵图透明边缘检测与裁剪（去除空白功能）
+import { trimSpriteSheetByCells } from '../../utils/spriteBounds'
 
 import { decodeGif } from '../../utils/gifDecode'
 
@@ -11,6 +13,7 @@ import UploadZone from '../components/UploadZone.vue'
 import HelpBtn from '../components/HelpBtn.vue'
 
 import FrameEditor from '../components/FrameEditor.vue'
+import SpriteEditorModal from '../components/SpriteEditorModal.vue'
 
 const t = inject<(key: string) => string>('t', (key) => key)
 const gifStepLabels = computed(() => [t('gifStep1'), t('gifStep2'), t('gifStep3')])
@@ -34,7 +37,7 @@ const { saveFileToLibrary } = useLibrarySaver()
 
 const gif = reactive({
 
-  step: 1, file: null as File | null, frames: [] as { url: string; selected: boolean; similarGroup: number; originalUrl?: string }[],
+  step: 1, file: null as File | null, frames: [] as { url: string; selected: boolean; similarGroup: number; originalUrl?: string; isCopy?: boolean; mode?: 'crop' | 'resize'; resizeW?: number; resizeH?: number }[],
 
   fps: 12, outW: 512, outH: 512, previewFps: 10, playing: false,
 
@@ -42,7 +45,7 @@ const gif = reactive({
 
   sourceFrames: [] as { rgba: Uint8ClampedArray; width: number; height: number; delay: number }[],
 
-  export: { format: 'gif', cols: 4, w: 512, h: 512, compression: 'none', delay: 100, name: 'artforge_export', preview: '', sizeEstimate: '' },
+  export: { format: 'sprite', cols: 4, rows: 0, w: 512, h: 512, compression: 'none', delay: 100, name: 'artforge_export', preview: '', sizeEstimate: '' },
 
   crop: { x: 0, y: 0, w: 0, h: 0 }, showCrop: true
 
@@ -428,7 +431,7 @@ async function loadGif(files: FileList) {
 
     gif.rangeEnd = gif.duration
 
-    gif.fps = Math.min(12, Math.max(1, Math.round(gif.nativeFps)))
+    gif.fps = Math.min(15, Math.max(1, Math.round(gif.nativeFps)))
 
     gif.step = 1
 
@@ -1000,39 +1003,88 @@ function handleExportNameKeydown(e: KeyboardEvent, _source: 'video' | 'gif') {
   }
 }
 
-// 帧缩略图点击
+// 帧缩略图点击：Ctrl=复制帧、Alt=删除帧、Shift=连续选中、普通点击=打开编辑器
 function handleFrameClick(i: number, _source: 'video' | 'gif', e: MouseEvent) {
   const frames = gif.frames
+  // Ctrl+点击：复制当前帧插入到下一帧
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault()
+    pushFrameHistory()
+    const cur = frames[i]
+    frames.splice(i + 1, 0, { ...cur, selected: false, similarGroup: -1, originalUrl: cur.originalUrl || cur.url, isCopy: true })
+    toast(t('frameCopied') || '已复制帧', 'success')
+    return
+  }
+  // Alt+点击：删除当前帧
+  if (e.altKey) {
+    e.preventDefault()
+    pushFrameHistory()
+    frames.splice(i, 1)
+    toast(t('frameDeleted') || '已删除帧', 'success')
+    return
+  }
   if (e.shiftKey && lastFrameClickIndex.value >= 0) {
     const start = Math.min(lastFrameClickIndex.value, i)
     const end = Math.max(lastFrameClickIndex.value, i)
-    const targetState = !frames[i].selected
-    for (let idx = start; idx <= end; idx++) frames[idx].selected = targetState
+    // shift：范围内全部选中（不 toggle，避免取消混乱）
+    for (let idx = start; idx <= end; idx++) frames[idx].selected = true
     lastFrameClickIndex.value = i
     return
   }
-  lastFrameClickIndex.value = i
-  openFrameEditor(i, _source)
+  // 普通点击：resize 模式不打开编辑器，crop 模式打开
+  if (frames[i].mode !== 'resize') {
+    openFrameEditor(i, _source)
+  }
 }
 
-// 帧复选框点击
+// 切换帧的裁剪/修改模式
+function toggleFrameMode(i: number, _source?: string) {
+  const f = gif.frames[i] as any
+  if (f.mode === 'resize') {
+    f.mode = 'crop'
+    f.resizeW = undefined; f.resizeH = undefined
+  } else {
+    const img = new Image()
+    img.onload = () => { f.resizeW = img.naturalWidth; f.resizeH = img.naturalHeight }
+    img.src = f.url
+    f.mode = 'resize'
+  }
+}
+
+// 修改模式：按指定宽高缩放帧图片
+async function resizeFrame(i: number, _source?: string) {
+  const f = gif.frames[i] as any
+  const w = Number(f.resizeW) || 1, h = Number(f.resizeH) || 1
+  if (w <= 0 || h <= 0) { toast('宽高必须大于 0', 'warning'); return }
+  loading(true, '缩放中...')
+  try {
+    const img = await loadImage(f.url)
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    c.getContext('2d')!.drawImage(img, 0, 0, w, h)
+    f.url = c.toDataURL('image/png')
+    f.resizeW = w; f.resizeH = h
+    toast(`帧 #${i+1} 已缩放为 ${w}x${h}`, 'success')
+  } catch (e: any) {
+    toast('缩放失败: ' + (e.message || ''), 'error')
+  } finally {
+    loading(false)
+  }
+}
+
 // 当前已选帧数量（实时显示，避免用户误以为全选）
 const selectedCount = computed(() => gif.frames.filter(f => f.selected).length)
 
-// 帧复选框点击：用 @click 捕获 MouseEvent 以正确读取 shiftKey
-// @change 事件不含 shiftKey 属性，导致 Shift+点击复选框无法连续选取
+// 帧复选框点击：Shift=连续选中/取消（根据当前帧状态决定）、普通=toggle
+// 普通点击让 v-model 自然 toggle，Shift 范围操作 preventDefault 由代码控制
 function onFrameCheckboxClick(i: number, e: MouseEvent) {
   const frames = gif.frames
   const shift = e.shiftKey
-  if (shift && lastFrameClickIndex.value >= 0) {
-    e.preventDefault() // 阻止默认 toggle，由我们手动设置选中状态
-    const targetState = !frames[i].selected
+  if (shift && lastFrameClickIndex.value >= 0 && lastFrameClickIndex.value !== i) {
+    e.preventDefault()
     const start = Math.min(lastFrameClickIndex.value, i)
     const end = Math.max(lastFrameClickIndex.value, i)
-    for (let idx = start; idx <= end; idx++) frames[idx].selected = targetState
-  } else {
-    // 普通点击：手动切换选中状态（因为 @click.stop 阻止了默认行为）
-    frames[i].selected = !frames[i].selected
+    const shouldSelect = !frames[i].selected
+    for (let idx = start; idx <= end; idx++) frames[idx].selected = shouldSelect
   }
   lastFrameClickIndex.value = i
 }
@@ -1045,7 +1097,141 @@ function openFrameEditor(i: number, _source: 'video' | 'gif' = 'video') {
 // 重置帧编辑器状态
 function resetFrameEditor() {
   frameEditorRef.value?.resetFrameEditor()
-}</script>
+}
+
+// ============ Ctrl+Z 撤销功能 ============
+const frameHistory = ref<typeof gif.frames[]>([])
+const MAX_HISTORY = 30
+
+function pushFrameHistory() {
+  const snapshot = gif.frames.map(f => ({ ...f }))
+  frameHistory.value.push(snapshot)
+  if (frameHistory.value.length > MAX_HISTORY) frameHistory.value.shift()
+}
+
+// ===== 帧拖拽排序（HTML5 Drag & Drop）=====
+// 当前正在拖拽的帧索引
+const dragIndex = ref(-1)
+// 拖拽悬停的目标帧索引（用于视觉反馈）
+const dragOverIndex = ref(-1)
+
+// 开始拖拽：记录起始索引
+function onFrameDragStart(e: DragEvent, i: number) {
+  dragIndex.value = i
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(i))
+  }
+}
+
+// 拖拽经过帧卡片：阻止默认行为以允许放置，并记录悬停索引
+function onFrameDragOver(e: DragEvent, i: number) {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dragOverIndex.value = i
+}
+
+// 放置：将拖拽的帧移动到目标位置
+function onFrameDrop(e: DragEvent, targetIndex: number, frames: any[]) {
+  e.preventDefault()
+  const fromIndex = dragIndex.value
+  if (fromIndex < 0 || fromIndex === targetIndex) return
+  // 保存历史以便 Ctrl+Z 撤销
+  pushFrameHistory()
+  // 从原位置移除并插入到目标位置
+  const [moved] = frames.splice(fromIndex, 1)
+  frames.splice(targetIndex, 0, moved)
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+}
+
+// 拖拽结束：重置状态
+function onFrameDragEnd() {
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+}
+
+function undoFrameAction() {
+  if (frameHistory.value.length === 0) return
+  const prev = frameHistory.value.pop()!
+  gif.frames = prev
+  toast(t('undoSuccess') || '已撤销', 'success')
+}
+
+// 全屏放大预览：点击放大按钮后弹出全屏 Modal 显示精灵图
+const fullscreenPreviewUrl = ref('')
+function openFullscreenPreview(url: string) {
+  fullscreenPreviewUrl.value = url
+}
+function closeFullscreenPreview() {
+  fullscreenPreviewUrl.value = ''
+}
+
+// 精灵图预览编辑模态框 cv 状态（cvReady 默认 true，纯 JS 实现无需加载 opencv.js）
+const cvReady = ref(true)
+const cvLoading = ref(false)
+const cvError = ref('')
+// 保存预览编辑结果：更新 gif.export.preview
+function updateFullscreenPreview(newUrl: string) {
+  fullscreenPreviewUrl.value = newUrl
+  gif.export.preview = newUrl
+}
+
+// 去除空白：对精灵图按帧 trim（切分网格 → 每帧去除透明边缘 → 重新排列）
+// 比整体 trim 效果更强：能去除帧与帧之间的空白
+async function trimSpritePreview(previewUrl: string, target: { preview: string; cols?: number }) {
+  if (!previewUrl) return
+  loading(true, '正在去除空白...')
+  try {
+    const img = await loadImage(previewUrl)
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0)
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    // 从 target 获取列数，cols 默认 4，行数自动推断
+    const cols = (target as any).cols || 4
+    const rows = (target as any).rows || 0
+    // 按帧 trim 并重新排列（保持帧在原 cell 中的相对位置，避免错位）
+    const trimmed = trimSpriteSheetByCells(imageData, cols, rows)
+    const trimCanvas = document.createElement('canvas')
+    trimCanvas.width = trimmed.width
+    trimCanvas.height = trimmed.height
+    trimCanvas.getContext('2d')!.putImageData(trimmed, 0, 0)
+    target.preview = trimCanvas.toDataURL('image/png')
+    // 反馈处理结果（含尺寸对比）
+    const oldSize = `${img.naturalWidth}×${img.naturalHeight}`
+    const newSize = `${trimmed.width}×${trimmed.height}`
+    if (oldSize === newSize) {
+      toast(`去除空白完成：${newSize}（无透明边缘可去除）`, 'info')
+    } else {
+      toast(`去除空白完成：${oldSize} → ${newSize}`, 'success')
+    }
+  } catch (e) {
+    toast('去除空白失败：' + (e as Error).message, 'error')
+  } finally {
+    loading(false)
+  }
+}
+
+function onKeydown(e: KeyboardEvent) {
+  // ESC 关闭全屏放大预览
+  if (e.key === 'Escape' && fullscreenPreviewUrl.value) {
+    closeFullscreenPreview()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && gif.step === 2) {
+    const tag = (e.target as HTMLElement)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    e.preventDefault()
+    undoFrameAction()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+</script>
 
 <template>
 <div class="space-y-3">
@@ -1241,7 +1427,7 @@ function resetFrameEditor() {
 
                         <div class="grid grid-cols-7 gap-2.5">
 
-                          <div v-for="(f,i) in gif.frames" :key="i" class="bg-af-surface border rounded-md overflow-hidden cursor-pointer relative transition-all hover:border-af-accent" :class="f.selected ? 'border-af-accent' : 'border-af-rule'" :style="similarFrameStyle(f.similarGroup)" @click="handleFrameClick(i, 'gif', $event)"><input type="checkbox" :checked="f.selected" class="absolute top-2 left-2 w-7 h-7 z-10 accent-af-accent cursor-pointer" @click.stop="onFrameCheckboxClick(i, $event)"><div v-if="f.similarGroup !== -1" class="absolute top-0 left-0 right-0 h-1.5 z-10" :style="{ background: similarColors[f.similarGroup % similarColors.length] }"></div><img :src="f.url" class="w-full object-contain bg-[#0e0e14]"><div class="px-2 py-1 text-[11px] text-af-muted flex justify-between"><span>#{{ i+1 }}</span><span v-if="f.similarGroup !== -1" class="text-xs font-bold" :style="{ color: similarColors[f.similarGroup % similarColors.length] }">G{{ f.similarGroup }}</span></div></div>
+                          <div v-for="(f,i) in gif.frames" :key="i" draggable="true" @dragstart="onFrameDragStart($event, i)" @dragover="onFrameDragOver($event, i)" @drop="onFrameDrop($event, i, gif.frames)" @dragend="onFrameDragEnd" class="bg-af-surface border rounded-md overflow-hidden cursor-pointer relative transition-all hover:border-af-accent" :class="[f.selected ? 'border-af-accent' : 'border-af-rule', dragIndex === i ? 'opacity-50' : '', dragOverIndex === i && dragIndex !== -1 && dragIndex !== i ? 'ring-2 ring-af-accent scale-105' : '']" :style="similarFrameStyle(f.similarGroup)" @click="handleFrameClick(i, 'gif', $event)"><input type="checkbox" v-model="f.selected" class="absolute top-2 left-2 w-7 h-7 z-10 accent-af-accent cursor-pointer" @click.stop="onFrameCheckboxClick(i, $event)"><div v-if="f.similarGroup !== -1" class="absolute top-0 left-0 right-0 h-1.5 z-10" :style="{ background: similarColors[f.similarGroup % similarColors.length] }"></div><div v-if="(f as any).isCopy" class="absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 text-[10px] rounded bg-amber-500/90 text-white font-bold">复制</div><img :src="f.url" class="w-full object-contain bg-[#0e0e14]"><div class="px-2 py-1 text-[11px] text-af-muted flex justify-between"><span>#{{ i+1 }}</span><span v-if="f.similarGroup !== -1" class="text-xs font-bold" :style="{ color: similarColors[f.similarGroup % similarColors.length] }">G{{ f.similarGroup }}</span></div><div class="px-2 py-1.5 border-t border-af-rule bg-af-surface-hover/30 flex flex-col gap-1" @click.stop><div class="flex items-center gap-1"><button class="text-[10px] px-1.5 py-0.5 rounded" :class="f.mode === 'resize' ? 'bg-af-accent-soft text-af-accent' : 'bg-af-surface border border-af-rule text-af-muted'" @click.stop="toggleFrameMode(i, 'gif')">{{ f.mode === 'resize' ? '修改' : '裁剪' }}</button></div><div v-if="f.mode === 'resize'" class="flex items-center gap-0.5 mt-0.5"><input v-model.number="f.resizeW" type="number" min="1" class="w-10 text-[10px] px-1 py-0.5 rounded border border-af-rule bg-af-surface text-af-ink" placeholder="W" @click.stop><span class="text-[10px] text-af-muted">x</span><input v-model.number="f.resizeH" type="number" min="1" class="w-10 text-[10px] px-1 py-0.5 rounded border border-af-rule bg-af-surface text-af-ink" placeholder="H" @click.stop><button class="text-[10px] px-1.5 py-0.5 rounded bg-af-accent text-white" @click.stop="resizeFrame(i, 'gif')">调整</button></div></div></div>
 
                         </div>
 
@@ -1288,6 +1474,7 @@ function resetFrameEditor() {
                         <div class="form-group"><label class="form-label">{{ t('exportFormat') }}</label><select v-model="gif.export.format" class="form-select"><option value="video">{{ t('videoWebm') }}</option><option value="gif">GIF</option><option value="zip">{{ t('framesZip') }}</option><option value="sprite">{{ t('sprite') }}</option></select></div>
 
                         <div v-if="gif.export.format === 'sprite' || gif.export.format === 'zip'" class="form-group"><label class="form-label">{{ t('spriteCols') }}</label><input v-model.number="gif.export.cols" type="number" min="1" class="form-input" /></div>
+                        <div v-if="gif.export.format === 'sprite' || gif.export.format === 'zip'" class="form-group flex items-center gap-2 self-end"><span class="text-[11px] text-af-muted">行数自动</span></div>
 
                       </div>
 
@@ -1323,7 +1510,7 @@ function resetFrameEditor() {
 
                     </div>
 
-                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5"><div class="panel-title">{{ t('exportPreview') }}</div><div class="preview-box min-h-[320px]"><video v-if="gif.export.preview && gif.export.format === 'video'" ref="gifExportPreviewVideo" :src="gif.export.preview" class="max-w-full max-h-full object-contain" controls autoplay loop muted></video><img v-else-if="gif.export.preview" :src="gif.export.preview" class="max-w-full max-h-full object-contain" /><span v-else class="text-af-muted text-sm">{{ t('exportPreviewHint') }}</span></div></div>
+                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5"><div class="panel-title flex items-center justify-between"><span>{{ t('exportPreview') }}</span><div v-if="gif.export.preview && gif.export.format === 'sprite'" class="flex gap-2"><button class="btn-secondary btn-sm" @click="openFullscreenPreview(gif.export.preview)" title="放大预览">🔍 放大预览</button><!-- 去除空白功能已隐藏（按需恢复：删除下面 v-if="false" 即可） --><button v-if="false" class="btn-secondary btn-sm" @click="trimSpritePreview(gif.export.preview, gif.export)" title="去除空白">{{ t('trimFrames') }}</button></div></div><div class="preview-box min-h-[320px]"><video v-if="gif.export.preview && gif.export.format === 'video'" ref="gifExportPreviewVideo" :src="gif.export.preview" class="max-w-full max-h-full object-contain" controls autoplay loop muted></video><img v-else-if="gif.export.preview" :src="gif.export.preview" class="max-w-full max-h-full object-contain" /><span v-else class="text-af-muted text-sm">{{ t('exportPreviewHint') }}</span></div></div>
 
                   </div>
 
@@ -1344,6 +1531,16 @@ function resetFrameEditor() {
                     </div>
                   </div>
                 </Teleport>
+
+                <!-- 全屏放大预览 Modal（含自由画布编辑功能）：点击放大按钮或 ESC 关闭 -->
+                <SpriteEditorModal
+                  :url="fullscreenPreviewUrl"
+                  :cv-ready="cvReady"
+                  :cv-loading="cvLoading"
+                  :cv-error="cvError"
+                  @close="closeFullscreenPreview"
+                  @update="updateFullscreenPreview"
+                />
 
 
 </template>

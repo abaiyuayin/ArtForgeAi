@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // ImageProcessingPage：从 WorkspaceView.vue 抽取的独立页面组件
 
-import { ref, reactive, computed, nextTick, inject } from 'vue'
+import { ref, reactive, computed, nextTick, inject, watch } from 'vue'
 import { applyMattingParams } from '../../utils/matting'
 import { loadImage, downloadUrl } from '../../utils/export'
 import { fileToDataUrl, useLibrarySaver } from '../../composables/useLibrary'
+import { applySharpen } from '../../utils/imageEnhance'  // 图片锐化
+import JSZip from 'jszip'                    // 图片切割 ZIP 打包导出
+import { saveAs } from 'file-saver'           // 触发浏览器下载
 import UploadZone from '../components/UploadZone.vue'
 
 
@@ -12,6 +15,7 @@ const t = inject<(key: string) => string>('t', (key) => key)
 const emit = defineEmits<{
   (e: 'status', msg: string): void
   (e: 'toast', text: string, type?: 'info' | 'success' | 'warning' | 'error'): void
+  (e: 'loading', open: boolean, text?: string): void
   (e: 'pick-asset', type: string, callback: (asset: any) => void, keepOpen?: boolean): void
 }>()
 
@@ -28,6 +32,7 @@ const { saveToLibrary } = useLibrarySaver()
 const mtTabs = [
   { key: 'crop', labelKey: 'imageCropTab' },
   { key: 'matting', labelKey: 'imageMattingTab' },
+  { key: 'sharpen', labelKey: 'imageSharpenTab' },
 ]
 
 // ==================== AI MATTING / CROP ====================
@@ -38,11 +43,15 @@ const mt = reactive({
 
   tab: 'crop', // 顶层模块：图片裁剪 / 图片抠图
 
-  cropSubMode: 'grid' as 'grid' | 'manual', // 裁剪子模式：网格 / 手动框选
+  cropSubMode: 'grid' as 'grid' | 'manual' | 'split', // 裁剪子模式：网格 / 手动框选 / 图片切割
 
   gridSize: 3,            // 网格列数
 
   selectedCells: [] as { col: number; row: number }[], // 网格裁剪已选中的格子列表
+
+  // 图片切割模式参数：按行列均匀切分图片为多张
+  splitRows: 2,           // 切割行数
+  splitCols: 2,           // 切割列数
 
   selCol: 1,              // 网格选中列
 
@@ -110,13 +119,82 @@ const mt = reactive({
 
   mattingSubMode: 'flood' as 'flood' | 'global' | 'smart',
 
+  // ===== 锐化模块状态 =====
+  sharpenMode: 'usm' as 'convolution' | 'usm',   // 锐化模式：卷积核 / USM
+  sharpenAmount: 50,                              // 锐化强度 0-100
+  sharpenRadius: 2,                               // USM 模糊半径 1-10
+  sharpenPreviewUrl: '',                          // 锐化预览结果 URL
+  sharpenResultUrl: '',                           // 锐化最终结果 URL（点击应用后）
+  sharpenProcessing: false,                       // 是否正在处理
 })
+
+// 锐化参数变化时实时预览（防抖）
+let sharpenPreviewTimer: number | null = null
+watch([
+  () => mt.sharpenMode,
+  () => mt.sharpenAmount,
+  () => mt.sharpenRadius,
+  () => mt.tab,
+], () => {
+  // 仅在 sharpen tab 激活时预览
+  if (mt.tab !== 'sharpen') return
+  // 防抖：参数变化后 200ms 再执行
+  if (sharpenPreviewTimer !== null) clearTimeout(sharpenPreviewTimer)
+  sharpenPreviewTimer = window.setTimeout(() => {
+    generateSharpenPreview()
+  }, 200)
+})
+
+// 生成锐化预览
+async function generateSharpenPreview() {
+  // 无原图则跳过
+  if (!mt.sourceUrl) return
+  mt.sharpenProcessing = true
+  try {
+    const resultUrl = await applySharpen(
+      mt.sourceUrl,
+      mt.sharpenMode,
+      mt.sharpenAmount,
+      mt.sharpenRadius,
+    )
+    mt.sharpenPreviewUrl = resultUrl
+  } catch (e) {
+    emit('toast', '锐化预览失败：' + (e as Error).message, 'error')
+  } finally {
+    mt.sharpenProcessing = false
+  }
+}
+
+// 应用锐化：将预览结果设为最终结果
+function applySharpenResult() {
+  if (!mt.sharpenPreviewUrl) {
+    emit('toast', '请先调整参数生成预览', 'info')
+    return
+  }
+  mt.sharpenResultUrl = mt.sharpenPreviewUrl
+  // 下载锐化结果
+  downloadUrl(mt.sharpenResultUrl, 'sharpened.png')
+  emit('toast', '已应用锐化并下载', 'success')
+  setStatus(t('cropDone'))
+}
+
+// 切换到锐化 tab 时加载预览
+function onSharpenTabEnter() {
+  if (!mt.sourceUrl) return
+  if (!mt.sharpenPreviewUrl) generateSharpenPreview()
+}
 
 const mtSourceCanvas = ref<HTMLCanvasElement | null>(null) // 源图画布引用
 
 const mtResultCanvas = ref<HTMLCanvasElement | null>(null) // 结果画布引用
 
 const mtSourceImageData = ref<ImageData | null>(null) // 抠图模式原始像素数据
+
+// 图片切割模式：切分后每张小图的 dataURL 列表（按行优先顺序：row 0 → row N）
+// 用于在结果区显示网格缩略图，并支持打包 ZIP 下载
+const splitResults = ref<{ url: string; name: string; w: number; h: number }[]>([])
+// 切割模式是否正在处理（防止重复点击）
+const splitProcessing = ref(false)
 
 // 手动裁剪框显示度量（画布内部像素 → 容器内显示像素）
 
@@ -230,10 +308,47 @@ async function initMtSource() {
 
   if (mt.tab === 'crop' && mt.cropSubMode === 'grid') { drawMtGrid(ctx, c.width, c.height) } // 网格模式绘制网格线与选中高亮
 
+  if (mt.tab === 'crop' && mt.cropSubMode === 'split') { drawMtSplitGrid(ctx, c.width, c.height) } // 切割模式绘制行列切分线
+
   drawMtOverlay(ctx) // 绘制选区高亮覆盖层
 
   updateMtCropMetrics() // 更新手动裁剪框显示度量
 
+}
+
+// 绘制图片切割模式的行列切分网格（仅显示分块线，不进行选中高亮）
+function drawMtSplitGrid(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const rows = Math.max(1, mt.splitRows)
+  const cols = Math.max(1, mt.splitCols)
+  const cw = w / cols
+  const ch = h / rows
+  ctx.strokeStyle = 'rgba(0, 212, 170, 0.7)'
+  ctx.lineWidth = 1
+  // 绘制垂直切分线（cols+1 条，含左右边界，但首尾画到边界外不影响显示）
+  for (let i = 1; i < cols; i++) {
+    ctx.beginPath()
+    ctx.moveTo(cw * i, 0)
+    ctx.lineTo(cw * i, h)
+    ctx.stroke()
+  }
+  // 绘制水平切分线
+  for (let i = 1; i < rows; i++) {
+    ctx.beginPath()
+    ctx.moveTo(0, ch * i)
+    ctx.lineTo(w, ch * i)
+    ctx.stroke()
+  }
+  // 在每块中心标注序号（行优先：1, 2, 3 ...）
+  ctx.fillStyle = 'rgba(0, 212, 170, 0.9)'
+  ctx.font = `bold ${Math.max(12, Math.floor(Math.min(cw, ch) / 4))}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  let idx = 1
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ctx.fillText(String(idx++), c * cw + cw / 2, r * ch + ch / 2)
+    }
+  }
 }
 
 
@@ -724,6 +839,9 @@ async function applyMtCrop() {
 
   if (mt.tab === 'matting') { await applyMtMattingPreview(); setStatus(t('cropDone')); return }
 
+  // 切割模式走独立处理路径，结果为多张小图
+  if (mt.tab === 'crop' && mt.cropSubMode === 'split') { await applyMtSplit(); return }
+
   const c = mtSourceCanvas.value // 获取源画布
 
   if (!c || !mt.sourceUrl) return // 没有源图则返回
@@ -826,6 +944,82 @@ async function applyMtCrop() {
 
 
 
+// 图片切割：按指定行列均匀切分原图为多张小图
+// 每张小图作为独立 PNG，按行优先顺序编号 (1.png, 2.png, ...)
+async function applyMtSplit() {
+  if (!mt.sourceUrl) return
+  splitProcessing.value = true
+  try {
+    const img = await loadImage(mt.sourceUrl)
+    const W = img.naturalWidth
+    const H = img.naturalHeight
+    const rows = Math.max(1, mt.splitRows)
+    const cols = Math.max(1, mt.splitCols)
+    // 使用浮点 cellW/cellH + Math.round 精确定位每块边界，避免取整误差导致内容错位
+    const cellW = W / cols
+    const cellH = H / rows
+    const results: { url: string; name: string; w: number; h: number }[] = []
+    // 行优先切分：r=0,c=0 → 1；r=0,c=1 → 2；...
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const sx = Math.round(c * cellW)
+        const sy = Math.round(r * cellH)
+        const ex = Math.round((c + 1) * cellW)
+        const ey = Math.round((r + 1) * cellH)
+        const w = Math.max(1, ex - sx)
+        const h = Math.max(1, ey - sy)
+        const tile = document.createElement('canvas')
+        tile.width = w
+        tile.height = h
+        const tctx = tile.getContext('2d')!
+        tctx.drawImage(img, sx, sy, w, h, 0, 0, w, h)
+        results.push({
+          url: tile.toDataURL('image/png'),
+          name: `${r + 1}_${c + 1}.png`,  // 文件名：行_列.png，方便用户排序
+          w,
+          h,
+        })
+      }
+    }
+    splitResults.value = results
+    // 同时把第一张小图设为 resultUrl，使右侧结果区有占位预览
+    if (results.length) mt.resultUrl = results[0].url
+    setStatus(t('splitDone'))
+  } catch (err) {
+    console.error('图片切割失败', err)
+    emit('toast', '图片切割失败', 'error')
+  } finally {
+    splitProcessing.value = false
+  }
+}
+
+// 下载图片切割结果：打包为 ZIP（包含所有小图）
+async function downloadSplitZip() {
+  if (!splitResults.value.length) return
+  emit('toast', t('splitZipping'), 'info')
+  try {
+    const zip = new JSZip()
+    for (const item of splitResults.value) {
+      // dataURL 形如 data:image/png;base64,xxxx → 仅取 base64 部分写入 zip
+      const base64 = item.url.split(',')[1]
+      zip.file(item.name, base64, { base64: true })
+    }
+    const blob = await zip.generateAsync({ type: 'blob' })
+    saveAs(blob, 'split_images.zip')
+    setStatus(t('splitZipDone'))
+  } catch (err) {
+    console.error('打包 ZIP 失败', err)
+    emit('toast', '打包 ZIP 失败', 'error')
+  }
+}
+
+// 单独下载某张切割后的小图
+function downloadSplitItem(url: string, name: string) {
+  downloadUrl(url, name)
+}
+
+
+
 // 重置裁剪状态和结果
 
 function resetMtCrop() {
@@ -839,6 +1033,8 @@ function resetMtCrop() {
   mt.zoom = 1; mt.panX = 0; mt.panY = 0; mt.resultZoom = 1; mt.resultPanX = 0; mt.resultPanY = 0
 
   mt.selectedCells = [] // 清空网格裁剪选中的格子
+
+  splitResults.value = [] // 清空切割结果
 
   mtGridSelections.splice(0, mtGridSelections.length)
 
@@ -860,6 +1056,8 @@ function onMtModeChange() {
 
   mt.zoom = 1; mt.panX = 0; mt.panY = 0; mt.resultZoom = 1; mt.resultPanX = 0; mt.resultPanY = 0
 
+  splitResults.value = [] // 切换模式时清空切割结果
+
   if (mt.tab !== 'crop' || mt.cropSubMode !== 'grid') { mt.selectedCells = [] } // 离开网格模式时清空选中
 
   if (mt.tab === 'matting') {
@@ -872,6 +1070,18 @@ function onMtModeChange() {
 
   }
 
+}
+
+// 切换裁剪子模式时重绘源画布（保留原图与已选格子，仅重绘覆盖层）
+function onMtCropSubModeChange() {
+  splitResults.value = []
+  mt.resultUrl = ''
+  nextTick(initMtSource)
+}
+
+// 切割行/列数变化时重绘切分网格预览
+function onMtSplitChange() {
+  nextTick(initMtSource)
 }
 
 
@@ -916,7 +1126,7 @@ async function applyMtMattingPreview() {
 
     clusters: mt.mattingClusters,
 
-    brightness: 0, contrast: 0, saturation: 0,
+    brightness: 0, contrast: 0, saturation: 0, despill: 0, colorSpread: 0,
 
   })
 
@@ -965,7 +1175,7 @@ function downloadMtResult() {
 
                     <div class="flex gap-2 mb-3 flex-wrap">
 
-                      <button v-for="tb in mtTabs" :key="tb.key" class="px-3 py-1.5 rounded-md text-xs font-medium border transition-colors" :class="mt.tab === tb.key ? 'bg-af-accent-soft border-af-accent text-af-accent' : 'bg-af-surface border-af-rule text-af-muted hover:text-af-ink hover:border-af-ink/30'" @click="mt.tab = tb.key; onMtModeChange()">{{ t(tb.labelKey) }}</button>
+                      <button v-for="tb in mtTabs" :key="tb.key" class="px-3 py-1.5 rounded-md text-xs font-medium border transition-colors" :class="mt.tab === tb.key ? 'bg-af-accent-soft border-af-accent text-af-accent' : 'bg-af-surface border-af-rule text-af-muted hover:text-af-ink hover:border-af-ink/30'" @click="mt.tab = tb.key; tb.key === 'sharpen' && onSharpenTabEnter(); onMtModeChange()">{{ t(tb.labelKey) }}</button>
 
                     </div>
 
@@ -975,11 +1185,13 @@ function downloadMtResult() {
 
                         <label class="form-label">{{ t('cropSubMode') }}</label>
 
-                        <select v-model="mt.cropSubMode" class="form-select" @change="initMtSource">
+                        <select v-model="mt.cropSubMode" class="form-select" @change="onMtCropSubModeChange">
 
                           <option value="grid">{{ t('cropGrid') }}</option>
 
                           <option value="manual">{{ t('cropManual') }}</option>
+
+                          <option value="split">{{ t('cropSplit') }}</option>
 
                         </select>
 
@@ -992,6 +1204,25 @@ function downloadMtResult() {
                         <input v-model.number="mt.gridSize" type="number" min="1" max="20" class="form-input" @change="initMtSource" />
 
                         <div class="text-[11px] text-af-muted mt-1.5">{{ t('gridShiftHint') }}</div>
+
+                      </div>
+
+                      <!-- 图片切割模式：列在前、行在后 + 提示 -->
+                      <div v-if="mt.tab === 'crop' && mt.cropSubMode === 'split'" class="form-group">
+
+                        <label class="form-label">{{ t('splitCols') }}</label>
+
+                        <input v-model.number="mt.splitCols" type="number" min="1" max="20" class="form-input" @change="onMtSplitChange" />
+
+                      </div>
+
+                      <div v-if="mt.tab === 'crop' && mt.cropSubMode === 'split'" class="form-group">
+
+                        <label class="form-label">{{ t('splitRows') }}</label>
+
+                        <input v-model.number="mt.splitRows" type="number" min="1" max="20" class="form-input" @change="onMtSplitChange" />
+
+                        <div class="text-[11px] text-af-muted mt-1.5">{{ t('splitHint') }}</div>
 
                       </div>
 
@@ -1029,22 +1260,91 @@ function downloadMtResult() {
 
                         <div v-if="mt.tab === 'crop' && mt.cropSubMode === 'grid' && mt.sourceUrl" class="text-xs text-af-muted mt-1.5">{{ t('selectCropArea') }}</div>
 
+                        <div v-if="mt.tab === 'crop' && mt.cropSubMode === 'split' && mt.sourceUrl" class="text-xs text-af-muted mt-1.5">{{ t('splitSourceHint') }}</div>
+
                         <div v-if="mt.tab === 'matting' && mt.sourceUrl" class="text-xs text-af-muted mt-1.5">{{ t('mattingPickHint') }} | {{ t('zoom') }} {{ mt.zoom }}x</div>
 
                         <button v-if="!mt.sourceUrl" class="btn-secondary btn-sm mt-3 self-start" @click="importMtFromLibrary">{{ t('importFromLibrary') }}</button>
 
                       </div>
 
+                      <!-- ===== 锐化模块参数面板 ===== -->
+                      <div v-if="mt.tab === 'sharpen' && mt.sourceUrl" class="flex-1 min-w-[260px] space-y-3">
+                        <div class="panel-title">{{ t('sharpenMode') }}</div>
+                        <select v-model="mt.sharpenMode" class="form-select">
+                          <option value="usm">{{ t('sharpenModeUSM') }}</option>
+                          <option value="convolution">{{ t('sharpenModeConvolution') }}</option>
+                        </select>
+                        <!-- 锐化强度 -->
+                        <div class="form-group">
+                          <label class="form-label">{{ t('sharpenAmount') }}：{{ mt.sharpenAmount }}</label>
+                          <input v-model.number="mt.sharpenAmount" type="range" min="0" max="100" class="w-full accent-af-accent h-1">
+                        </div>
+                        <!-- USM 模糊半径（仅 USM 模式） -->
+                        <div v-if="mt.sharpenMode === 'usm'" class="form-group">
+                          <label class="form-label">{{ t('sharpenRadius') }}：{{ mt.sharpenRadius }}</label>
+                          <input v-model.number="mt.sharpenRadius" type="range" min="1" max="10" class="w-full accent-af-accent h-1">
+                        </div>
+                        <!-- 提示 -->
+                        <div class="text-[11px] text-af-muted">{{ t('sharpenHint') }}</div>
+                        <!-- 应用按钮 -->
+                        <button class="btn-primary btn-sm w-full" :disabled="mt.sharpenProcessing || !mt.sharpenPreviewUrl" @click="applySharpenResult">
+                          <span v-if="mt.sharpenProcessing">处理中...</span>
+                          <span v-else>{{ t('sharpenApply') }}</span>
+                        </button>
+                      </div>
+
                       <div class="flex-1 min-w-[260px]">
 
                         <div class="panel-title">{{ mt.tab === 'matting' ? t('mattingResult') : t('cropResult') }}</div>
 
-                        <div class="preview-box h-[400px] flex items-center justify-center relative overflow-hidden" @wheel.prevent="onMtResultWheel" @contextmenu.prevent @mousedown="onMtResultMouseDown" @mousemove="onMtResultMouseMove" @mouseup="onMtResultMouseUp" @mouseleave="onMtResultMouseUp">
+                        <!-- 切割模式：网格缩略图展示所有小图 -->
+                        <div v-if="mt.tab === 'crop' && mt.cropSubMode === 'split'" class="preview-box h-[400px] relative overflow-auto p-2">
+                          <div v-if="splitProcessing" class="absolute inset-0 flex items-center justify-center text-af-muted text-sm">
+                            <span class="inline-block w-4 h-4 border-2 border-af-accent border-t-transparent rounded-full animate-spin mr-2"></span>
+                            {{ t('splitProcessing') }}
+                          </div>
+                          <div v-else-if="!splitResults.length" class="absolute inset-0 flex items-center justify-center text-af-muted text-sm">
+                            {{ t('splitEmptyHint') }}
+                          </div>
+                          <!-- 切割结果网格：按 cols 列数自适应排列，每张小图可点击单独下载 -->
+                          <div v-else class="grid gap-2" :style="{ gridTemplateColumns: `repeat(${mt.splitCols}, minmax(0, 1fr))` }">
+                            <div
+                              v-for="(item, idx) in splitResults"
+                              :key="idx"
+                              class="relative group border border-af-rule rounded-md overflow-hidden bg-af-bg cursor-pointer hover:border-af-accent transition-colors"
+                              :title="t('splitClickDownload')"
+                              @click="downloadSplitItem(item.url, item.name)"
+                            >
+                              <img :src="item.url" class="w-full h-auto block image-pixelated" :alt="item.name" />
+                              <div class="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-[10px] px-1 py-0.5 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity">
+                                <span>{{ item.name }}</span>
+                                <span>{{ item.w }}×{{ item.h }}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- 网格 / 手动 / 抠图模式：单图结果画布 -->
+                        <div v-else-if="mt.tab !== 'sharpen'" class="preview-box h-[400px] flex items-center justify-center relative overflow-hidden" @wheel.prevent="onMtResultWheel" @contextmenu.prevent @mousedown="onMtResultMouseDown" @mousemove="onMtResultMouseMove" @mouseup="onMtResultMouseUp" @mouseleave="onMtResultMouseUp">
 
                           <canvas v-show="mt.resultUrl" ref="mtResultCanvas" class="object-contain image-pixelated" :style="{ transform: `translate(${mt.resultPanX}px, ${mt.resultPanY}px) scale(${mt.resultZoom})`, transformOrigin: 'center center', maxWidth: 'none', maxHeight: 'none' }"></canvas>
 
                           <span v-show="!mt.resultUrl" class="text-af-muted text-sm absolute">{{ mt.tab === 'matting' ? t('mattingClickHint') : t('processingResult') }}</span>
 
+                        </div>
+
+                        <!-- 锐化模式：预览图显示 -->
+                        <div v-else class="preview-box h-[400px] flex items-center justify-center relative overflow-hidden">
+                          <!-- 处理中遮罩 -->
+                          <div v-if="mt.sharpenProcessing" class="absolute inset-0 flex items-center justify-center text-af-muted text-sm bg-af-bg/60">
+                            <span class="inline-block w-4 h-4 border-2 border-af-accent border-t-transparent rounded-full animate-spin mr-2"></span>
+                            处理中...
+                          </div>
+                          <!-- 预览图 -->
+                          <img v-else-if="mt.sharpenPreviewUrl" :src="mt.sharpenPreviewUrl" class="max-w-full max-h-full object-contain image-pixelated" />
+                          <!-- 空状态 -->
+                          <span v-else class="text-af-muted text-sm absolute">调整参数后将显示预览</span>
                         </div>
 
                       </div>
@@ -1085,19 +1385,23 @@ function downloadMtResult() {
 
                     <div class="flex gap-2 flex-wrap mt-3">
 
-                      <button class="btn-primary" :disabled="!mt.sourceUrl" @click="applyMtCrop">{{ mt.tab === 'matting' ? t('mattingApply') : t('cropApply') }}</button>
+                      <button class="btn-primary" :disabled="!mt.sourceUrl" @click="applyMtCrop">{{ mt.tab === 'matting' ? t('mattingApply') : (mt.cropSubMode === 'split' ? t('splitApply') : t('cropApply')) }}</button>
 
-                      <button class="btn-secondary" :disabled="!mt.resultUrl" @click="downloadMtResult">{{ t('cropDownload') }}</button>
+                      <!-- 切割模式：下载 ZIP 按钮 -->
+                      <button v-if="mt.tab === 'crop' && mt.cropSubMode === 'split'" class="btn-secondary" :disabled="!splitResults.length" @click="downloadSplitZip">{{ t('splitDownloadZip') }}</button>
+
+                      <button v-if="mt.cropSubMode !== 'split'" class="btn-secondary" :disabled="!mt.resultUrl" @click="downloadMtResult">{{ t('cropDownload') }}</button>
 
                       <button class="btn-secondary" :disabled="!mt.sourceUrl" @click="resetMtCrop">{{ t('cropReset') }}</button>
 
-                      <button v-if="mt.resultUrl" class="btn-secondary" @click="saveToLibrary(mt.resultUrl, 'output')">{{ t('saveToLibrary') }}</button>
+                      <button v-if="mt.resultUrl && mt.cropSubMode !== 'split'" class="btn-secondary" @click="saveToLibrary(mt.resultUrl, 'output')">{{ t('saveToLibrary') }}</button>
 
                     </div>
 
                   </div>
 
                 </div>
+
 </div>
 </template>
 

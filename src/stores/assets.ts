@@ -66,9 +66,14 @@ export const useAssetsStore = defineStore('assets', () => {
 
 
 
-  /** 添加资源到库 */
-
+  /** 添加资源到库（去重：同名 + 同内容不重复写入） */
   async function addAssetToLibrary(name: string, type: string, dataUrl: string, thumb?: string) {
+
+    // 去重检查：已存在同名且同 dataUrl 的资源则跳过，避免重复导入
+    const exists = assets.value.some(a => a.name === name && a.dataUrl === dataUrl)
+    if (exists) {
+      return -1  // 返回 -1 表示跳过（已存在）
+    }
 
     const id = await addAsset(name, type, dataUrl, thumb)
 

@@ -33,6 +33,25 @@
           <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="currentColor"><path d="M17.813 4.653h.854c1.51.054 2.769.578 3.773 1.574 1.004.995 1.524 2.249 1.56 3.76v7.36c-.036 1.51-.556 2.769-1.56 3.773s-2.262 1.524-3.773 1.56H5.333c-1.51-.036-2.769-.556-3.773-1.56S.036 18.858 0 17.347v-7.36c.036-1.511.556-2.765 1.56-3.76 1.004-.996 2.262-1.52 3.773-1.574h.774l-1.174-1.12a1.234 1.234 0 0 1-.373-.906c0-.356.124-.659.373-.907l.027-.027c.267-.249.573-.373.92-.373.347 0 .653.124.92.373L9.653 4.44c.071.071.134.142.187.213h4.267a.836.836 0 0 1 .16-.213l2.853-2.747c.267-.249.573-.373.92-.373.347 0 .662.151.929.4.267.249.391.551.391.907 0 .355-.124.657-.373.906l-1.174 1.12zM5.333 7.24c-.746.018-1.373.276-1.88.773-.506.498-.769 1.13-.786 1.894v7.52c.017.764.28 1.395.786 1.893.507.498 1.134.756 1.88.773h13.334c.746-.017 1.373-.275 1.88-.773.506-.498.769-1.129.786-1.893V9.907c-.017-.764-.28-1.396-.786-1.894-.507-.497-1.134-.755-1.88-.773H5.333zM8 11.107c.373 0 .68.124.92.373.25.249.373.551.373.907v4c0 .355-.124.657-.373.906-.24.249-.547.373-.92.373s-.68-.124-.92-.373c-.25-.249-.373-.551-.373-.906v-4c0-.356.124-.659.373-.907.24-.249.547-.373.92-.373zm8 0c.373 0 .68.124.92.373.25.249.373.551.373.907v4c0 .355-.124.657-.373.906-.24.249-.547.373-.92.373s-.68-.124-.92-.373c-.25-.249-.373-.551-.373-.906v-4c0-.356.124-.659.373-.907.24-.249.547-.373.92-.373z"/></svg>
           <span>Bilibili</span>
         </a>
+        <!-- QQ 群：鼠标悬停显示二维码，点击复制群号 -->
+        <div class="relative group">
+          <button
+            class="flex items-center gap-1.5 text-[13px] text-af-muted hover:text-af-ink transition-colors cursor-pointer"
+            @click="copyQQGroup"
+            title="点击复制群号"
+          >
+            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="currentColor"><path d="M21.395 15.035c-.36-.305-.825-.53-1.22-.93.31-.495.555-1.09.725-1.71.435-1.59.375-3.075-.105-4.155-.6-1.35-1.695-2.01-2.88-1.995-.18-.945-.675-1.71-1.35-2.34C15.135 3.045 13.755 2.4 12 2.4c-1.755 0-3.135.645-4.065 1.5-.675.63-1.17 1.395-1.35 2.34-1.185-.015-2.28.645-2.88 1.995-.48 1.08-.54 2.565-.105 4.155.17.62.415 1.215.725 1.71-.395.4-.86.625-1.22.93-.615.52-.86 1.07-.355 1.45.505.38 1.46.14 2.075-.38.235-.2.47-.45.695-.745.295.825.73 1.57 1.3 2.2-1.39.33-2.485.99-2.485 1.77 0 1.13 1.97 2.04 4.4 2.04 2.14 0 3.92-.765 4.31-1.79.12.03.245.05.37.05.125 0 .25-.02.37-.05.39 1.025 2.17 1.79 4.31 1.79 2.43 0 4.4-.91 4.4-2.04 0-.78-1.095-1.44-2.485-1.77.57-.63 1.005-1.375 1.3-2.2.225.295.46.545.695.745.615.52 1.57.76 2.075.38.505-.38.26-.93-.355-1.45z"/></svg>
+            <span>QQ</span>
+          </button>
+          <!-- 悬浮弹窗 -->
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 hidden group-hover:block z-50">
+            <div class="bg-af-surface border border-af-rule rounded-lg p-3 shadow-xl flex flex-col items-center gap-2 min-w-[140px]">
+              <img :src="qqGroupQr" class="w-28 h-28 object-contain rounded" alt="QQ群二维码" @error="onQrImgError" />
+              <span class="text-xs text-af-ink font-medium whitespace-nowrap">群号：701779331</span>
+              <span class="text-xs text-af-muted whitespace-nowrap">点击复制群号</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="flex items-center gap-2.5 shrink-0">
@@ -106,6 +125,12 @@
 
             <SidebarItem :label="t('imageProcessing')" :active="currentScreen === 'media-process' && mediaTab === 'image'" @click="goSub('media-process','image')" />
 
+            <SidebarItem :label="t('imageFreeCanvasTab')" :active="currentScreen === 'media-process' && mediaTab === 'free-canvas'" @click="goSub('media-process','free-canvas')" />
+
+            <SidebarItem :label="t('videoToAudio')" :active="currentScreen === 'media-process' && mediaTab === 'audio'" @click="goSub('media-process','audio')" />
+
+            <SidebarItem :label="t('audioProcess')" :active="currentScreen === 'media-process' && mediaTab === 'audio-process'" @click="goSub('media-process','audio-process')" />
+
             <!-- <SidebarItem :label="t('videoProcessing')" :active="currentScreen === 'media-process' && mediaTab === 'video'" @click="goSub('media-process','video')" /> -->
 
           </SidebarGroup>
@@ -117,6 +142,16 @@
             <SidebarItem :label="t('gifToFrames')" :active="currentScreen === 'sequence-frame' && seqTab === 'gif'" @click="goSub('sequence-frame','gif')" />
 
             <SidebarItem :label="t('spriteSheet')" :active="currentScreen === 'sequence-frame' && seqTab === 'sprite'" @click="goSub('sequence-frame','sprite')" />
+
+          </SidebarGroup>
+
+          <!-- 精灵图处理 / 角色统一 入口已隐藏（按需恢复：删除下面 v-if="false" 即可） -->
+          <SidebarGroup v-if="false" v-model:open="groups.normalizer" :title="t('spriteNormalizer')" :collapsed="sidebarCollapsed">
+
+            <!-- 去除空白模块已隐藏（功能合并到角色统一页） -->
+            <!-- <SidebarItem :label="t('spriteTrimPage')" :active="currentScreen === 'sprite-trim'" @click="navigate('sprite-trim')" /> -->
+            <!-- 角色统一（精灵图大小归一化）独立页面 -->
+            <SidebarItem :label="t('spriteNormalizerPage')" :active="currentScreen === 'sprite-normalizer'" @click="navigate('sprite-normalizer')" />
 
           </SidebarGroup>
 
@@ -283,10 +318,37 @@
 
 
 
-            <!-- 媒体处理：图片处理与视频处理独立分类 -->
-
+            <!-- 媒体处理：图片处理、视频转音频、音频处理分类 -->
             <section v-show="currentScreen === 'media-process'" class="flex flex-col flex-1 overflow-auto">
-              <ImageProcessingPage @status="setStatus" @toast="showToast" @pick-asset="onPickAsset" />
+              <!-- 子标签切换：图片处理 / 视频转音频 / 音频处理 -->
+              <div class="flex items-center gap-2 px-5 pt-3.5 pb-2.5 shrink-0 border-b border-af-rule">
+                <button
+                  class="px-3 py-1.5 rounded-md text-sm transition-colors"
+                  :class="mediaTab === 'image' ? 'bg-af-accent text-af-ink' : 'text-af-muted hover:text-af-ink hover:bg-af-surface-hover'"
+                  @click="goSub('media-process','image')"
+                >{{ t('imageProcessing') }}</button>
+                <button
+                  class="px-3 py-1.5 rounded-md text-sm transition-colors"
+                  :class="mediaTab === 'free-canvas' ? 'bg-af-accent text-af-ink' : 'text-af-muted hover:text-af-ink hover:bg-af-surface-hover'"
+                  @click="goSub('media-process','free-canvas')"
+                >{{ t('imageFreeCanvasTab') }}</button>
+                <button
+                  class="px-3 py-1.5 rounded-md text-sm transition-colors"
+                  :class="mediaTab === 'audio' ? 'bg-af-accent text-af-ink' : 'text-af-muted hover:text-af-ink hover:bg-af-surface-hover'"
+                  @click="goSub('media-process','audio')"
+                >{{ t('videoToAudio') }}</button>
+                <button
+                  class="px-3 py-1.5 rounded-md text-sm transition-colors"
+                  :class="mediaTab === 'audio-process' ? 'bg-af-accent text-af-ink' : 'text-af-muted hover:text-af-ink hover:bg-af-surface-hover'"
+                  @click="goSub('media-process','audio-process')"
+                >{{ t('audioProcess') }}</button>
+              </div>
+              <keep-alive>
+                <ImageProcessingPage v-if="mediaTab === 'image'" @status="setStatus" @toast="showToast" @loading="setLoading" @pick-asset="onPickAsset" />
+                <FreeCanvasPage v-else-if="mediaTab === 'free-canvas'" @status="setStatus" @toast="showToast" @loading="setLoading" @pick-asset="onPickAsset" />
+                <VideoToAudioPage v-else-if="mediaTab === 'audio'" @status="setStatus" @toast="showToast" @loading="setLoading" @go-audio-process="goSub('media-process','audio-process')" />
+                <AudioProcessPage v-else-if="mediaTab === 'audio-process'" @status="setStatus" @toast="showToast" @loading="setLoading" />
+              </keep-alive>
             </section>
 
 
@@ -337,6 +399,18 @@
                 <GifToFramesPage v-else-if="seqTab === 'gif'" @status="setStatus" @toast="showToast" @loading="setLoading" @pick-asset="onPickAsset" />
                 <ImageToFramesPage v-else-if="seqTab === 'sprite'" @status="setStatus" @pick-asset="onPickAsset" />
               </KeepAlive>
+            </section>
+
+
+
+            <!-- 精灵图归一化页面：独立处理已有精灵图，跨角色统一画布尺寸 -->
+            <section v-show="currentScreen === 'sprite-normalizer'" class="flex flex-col flex-1 overflow-auto">
+              <SpriteNormalizerPage @status="setStatus" @toast="showToast" @loading="setLoading" />
+            </section>
+
+            <!-- 精灵图去除空白独立页面：批量裁掉图片透明边缘 -->
+            <section v-show="currentScreen === 'sprite-trim'" class="flex flex-col flex-1 overflow-auto">
+              <SpriteTrimPage @status="setStatus" @toast="showToast" @loading="setLoading" />
             </section>
 
 
@@ -677,12 +751,18 @@ import { useAssetsStore } from '../stores/assets'
 import AssetPicker from './components/AssetPicker.vue'
 
 import ImageProcessingPage from './page/ImageProcessingPage.vue'
+import FreeCanvasPage from './page/free-canvas/FreeCanvasPage.vue'
+import VideoToAudioPage from './page/video-to-audio/VideoToAudioPage.vue'
+import AudioProcessPage from './page/audio-process/AudioProcessPage.vue'
 
 import VideoToFramesPage from './page/VideoToFramesPage.vue'
 
 import GifToFramesPage from './page/GifToFramesPage.vue'
 
 import ImageToFramesPage from './page/ImageToFramesPage.vue'
+
+import SpriteNormalizerPage from './page/sprite-normalizer/SpriteNormalizerPage.vue'
+import SpriteTrimPage from './page/sprite-trim/SpriteTrimPage.vue'
 
 import ResourceLibraryPage from './page/ResourceLibraryPage.vue'
 
@@ -774,6 +854,36 @@ const langDict: Record<string, Record<string, string>> = {
 
   imageMattingTab: { zh: '图片抠图', en: 'Image Matting', ja: '画像マット', ko: '이미지 매팅' }, // 图片抠图子模块标签
 
+  imageSharpenTab: { zh: '图片锐化', en: 'Image Sharpen', ja: '画像シャープ化', ko: '이미지 샤픈' }, // 图片锐化子模块标签
+
+  sharpenMode: { zh: '锐化模式', en: 'Sharpen Mode', ja: 'シャープ化モード', ko: '샤픈 모드' }, // 锐化模式
+
+  sharpenModeConvolution: { zh: '卷积核锐化', en: 'Convolution', ja: 'コンボリューション', ko: '컨볼루션' }, // 卷积核锐化
+
+  sharpenModeUSM: { zh: 'USM 锐化', en: 'USM (Unsharp Mask)', ja: 'USM', ko: 'USM' }, // USM 锐化
+
+  sharpenAmount: { zh: '锐化强度', en: 'Amount', ja: '強度', ko: '강도' }, // 锐化强度
+
+  sharpenRadius: { zh: '模糊半径', en: 'Radius', ja: '半径', ko: '반경' }, // USM 模糊半径
+
+  sharpenApply: { zh: '应用锐化', en: 'Apply Sharpen', ja: '適用', ko: '적용' }, // 应用锐化按钮
+
+  sharpenHint: { zh: '调整参数实时预览，点击应用锐化生成结果', en: 'Adjust parameters for live preview, click Apply to generate result', ja: 'パラメータを調整してプレビュー、適用をクリックして結果を生成', ko: '매개변수를 조정하여 미리보기, 적용을 클릭하여 결과 생성' }, // 锐化提示
+
+  imageFreeCanvasTab: { zh: '自由画布', en: 'Free Canvas', ja: 'フリーキャンバス', ko: '프리 캔버스' }, // 图片自由画布子模块标签
+
+  freeCanvasUpload: { zh: '上传图片到自由画布', en: 'Upload image to free canvas', ja: 'フリーキャンバスに画像をアップロード', ko: '프리 캔버스에 이미지 업로드' }, // 自由画布上传提示
+
+  freeCanvasOpenEditor: { zh: '打开自由画布编辑器', en: 'Open Free Canvas Editor', ja: 'フリーキャンバスエディタを開く', ko: '프리 캔버스 에디터 열기' }, // 打开自由画布编辑器按钮
+
+  freeCanvasOverwrite: { zh: '覆盖原图', en: 'Overwrite Original', ja: '元画像を上書き', ko: '원본 덮어쓰기' }, // 覆盖原图按钮
+
+  freeCanvasOverwriteConfirm: { zh: '确认用当前编辑结果覆盖原图？此操作不可撤销。', en: 'Overwrite original with current edit? This cannot be undone.', ja: '現在の編集結果で元画像を上書きしますか？この操作は元に戻せません。', ko: '현재 편집 결과로 원본을 덮어쓰시겠습니까? 되돌릴 수 없습니다.' }, // 覆盖原图确认提示
+
+  freeCanvasOverwritten: { zh: '已覆盖原图', en: 'Original overwritten', ja: '元画像を上書きしました', ko: '원본을 덮어썼습니다' }, // 覆盖原图成功提示
+
+  freeCanvasEmpty: { zh: '上传图片后点击"打开自由画布编辑器"开始编辑', en: 'Upload image then click "Open Free Canvas Editor" to start', ja: '画像をアップロードして"フリーキャンバスエディタを開く"をクリック', ko: '이미지 업로드 후 "프리 캔버스 에디터 열기" 클릭' }, // 自由画布空状态提示
+
   imageMattingDesc: { zh: '网格化一键裁剪或手动框选裁剪图片', en: 'Grid one-click crop or manual selection crop', ja: 'グリッド一括切り抜きまたは手動選択切り抜き', ko: '그리드 원클릭 자르기 또는 수동 선택 자르기' }, // 抠图功能描述翻译
 
   cropMode: { zh: '裁剪模式', en: 'Crop Mode', ja: '切り抜きモード', ko: '자르기 모드' }, // 裁剪模式翻译
@@ -783,6 +893,32 @@ const langDict: Record<string, Record<string, string>> = {
   cropGrid: { zh: '网格化裁剪', en: 'Grid Crop', ja: 'グリッド切り抜き', ko: '그리드 자르기' }, // 网格裁剪翻译
 
   cropManual: { zh: '手动框选', en: 'Manual Crop', ja: '手動選択', ko: '수동 선택' }, // 手动裁剪翻译
+
+  cropSplit: { zh: '图片切割', en: 'Split Image', ja: '画像分割', ko: '이미지 분할' }, // 图片切割子模式翻译
+
+  splitRows: { zh: '切割行数', en: 'Split Rows', ja: '分割行数', ko: '분할 행 수' }, // 切割行数翻译
+
+  splitCols: { zh: '切割列数', en: 'Split Columns', ja: '分割列数', ko: '분할 열 수' }, // 切割列数翻译
+
+  splitHint: { zh: '设置行列后点击应用切割，将图片均匀切成多张小图', en: 'Set rows/cols then apply to split image evenly', ja: '行列を設定して適用で画像を均等分割', ko: '행렬 설정 후 적용하여 이미지 균등 분할' }, // 切割提示翻译
+
+  splitSourceHint: { zh: '设置行列后点击"应用切割"生成多张小图', en: 'Set rows/cols then click "Apply Split" to generate tiles', ja: '行列を設定し「分割適用」をクリックしてタイル生成', ko: '행렬 설정 후 "분할 적용" 클릭으로 타일 생성' }, // 切割源图提示翻译
+
+  splitApply: { zh: '应用切割', en: 'Apply Split', ja: '分割適用', ko: '분할 적용' }, // 应用切割按钮翻译
+
+  splitDownloadZip: { zh: '下载 ZIP', en: 'Download ZIP', ja: 'ZIPダウンロード', ko: 'ZIP 다운로드' }, // 下载 ZIP 翻译
+
+  splitProcessing: { zh: '正在切割图片...', en: 'Splitting image...', ja: '画像を分割中...', ko: '이미지 분할 중...' }, // 切割处理中提示翻译
+
+  splitEmptyHint: { zh: '设置行列后点击"应用切割"', en: 'Set rows/cols then click "Apply Split"', ja: '行列を設定し「分割適用」をクリック', ko: '행렬 설정 후 "분할 적용" 클릭' }, // 切割空状态提示翻译
+
+  splitClickDownload: { zh: '点击下载此图', en: 'Click to download', ja: 'クリックでダウンロード', ko: '클릭하여 다운로드' }, // 切割缩略图点击下载提示翻译
+
+  splitDone: { zh: '图片切割完成', en: 'Image split done', ja: '画像分割完了', ko: '이미지 분할 완료' }, // 切割完成提示翻译
+
+  splitZipping: { zh: '正在打包 ZIP...', en: 'Zipping...', ja: 'ZIP圧縮中...', ko: 'ZIP 압축 중...' }, // 打包 ZIP 提示翻译
+
+  splitZipDone: { zh: 'ZIP 下载完成', en: 'ZIP downloaded', ja: 'ZIPダウンロード完了', ko: 'ZIP 다운로드 완료' }, // ZIP 完成提示翻译
 
   mattingSource: { zh: '抠图源图', en: 'Matting Source', ja: 'マット元画像', ko: '마팅 원본' }, // 抠图源图标签
 
@@ -831,6 +967,8 @@ const langDict: Record<string, Record<string, string>> = {
   videoCrop: { zh: '视频裁剪', en: 'Video Crop', ja: '動画クロップ', ko: '비디오 자르기' },
 
   videoToAudio: { zh: '视频转音频', en: 'Video to Audio', ja: '動画→音声', ko: '비디오→오디오' },
+
+  audioProcess: { zh: '音频处理', en: 'Audio Processing', ja: '音声処理', ko: '오디오 처리' },
 
   videoToGif: { zh: '视频转 GIF', en: 'Video to GIF', ja: '動画→GIF', ko: '비디오→GIF' },
 
@@ -1192,6 +1330,22 @@ const langDict: Record<string, Record<string, string>> = {
 
   deleteUnselected: { zh: '删除未选帧', en: 'Delete Unselected', ja: '未選択削除', ko: '미선택 삭제' },
 
+  trimFrames: { zh: '去除空白', en: 'Trim Padding', ja: '余白削除', ko: '여백 제거' },
+  trimDone: { zh: '已去除帧空白', en: 'Frame padding trimmed', ja: 'フレーム余白を削除しました', ko: '프레임 여백이 제거되었습니다' },
+  trimFailed: { zh: '去除空白失败', en: 'Trim failed', ja: '余白削除に失敗しました', ko: '여백 제거 실패' },
+  trimNoCharacters: { zh: '请先上传精灵图', en: 'Please upload sprite sheets first', ja: '先にスプライト画像をアップロードしてください', ko: '먼저 스프라이트 이미지를 업로드하세요' },
+  trimFramesTitle: { zh: '去除空白', en: 'Trim Padding', ja: '余白削除', ko: '여백 제거' },
+  trimFramesAll: { zh: '对所有角色去除空白', en: 'Trim All Characters', ja: '全キャラクター余白削除', ko: '모든 캐릭터 여백 제거' },
+  trimFramesDesc: { zh: '检测每帧内容边界，裁掉透明边缘，让所有精灵图帧紧密排列。', en: 'Detect content bounds of each frame and crop transparent edges for tight packing.', ja: '各フレームの内容境界を検出し、透明な余白を切り取って密に配置します。', ko: '각 프레임의 콘텐츠 경계를 감지하여 투명 여백을 잘라내고 빽빽하게 배치합니다.' },
+  trimFramesHelp: { zh: '对全部角色的所有帧执行 trim：扫描每帧 alpha 通道，找到内容边界框，裁掉透明边缘。全透明帧会被跳过（保留 1x1）。执行后可在角色卡片中查看效果，或继续下一步归一化。', en: 'Trim all frames of all characters: scan alpha channel, find content bounding box, crop transparent edges. Fully transparent frames are skipped (kept 1x1). Results show in character cards, then proceed to normalize.', ja: '全キャラクターの全フレームをトリム：アルファチャネルをスキャンし、内容の境界ボックスを見つけて透明な余白を切り取ります。完全に透明なフレームはスキップされます（1x1を保持）。結果はキャラクターカードで確認後、正規化ステップに進めます。', ko: '모든 캐릭터의 모든 프레임을 트림: 알파 채널을 스캔하여 콘텐츠 경계 상자를 찾고 투명 여백을 잘라냅니다. 완전히 투명한 프레임은 건너뜁니다 (1x1 유지). 결과는 캐릭터 카드에서 확인 후 정규화 단계로 진행합니다.' },
+
+  // 精灵图去除空白独立页面相关文案
+  spriteTrimPage: { zh: '去除空白', en: 'Trim Padding', ja: '余白削除', ko: '여백 제거' },
+  downloadAll: { zh: '下载全部', en: 'Download All', ja: 'すべてダウンロード', ko: '모두 다운로드' },
+  after: { zh: '处理后', en: 'After', ja: '処理後', ko: '처리 후' },
+  pending: { zh: '待处理', en: 'Pending', ja: '処理待ち', ko: '대기 중' },
+  trimEmptyHint: { zh: '上传图片以开始去除透明边距', en: 'Upload images to start trimming transparent edges', ja: '画像をアップロードして透明な余白の削除を開始', ko: '이미지를 업로드하여 투명 여백 제거 시작' },
+
   deleteUnselectedConfirm: { zh: '确定删除所有未选中的帧？此操作不可撤销。', en: 'Delete all unselected frames? This cannot be undone.', ja: '未選択のフレームをすべて削除しますか？元に戻せません。', ko: '선택되지 않은 프레임을 모두 삭제하시겠습니까? 되돌릴 수 없습니다.' },
 
   confirmDelete: { zh: '确认删除', en: 'Confirm Delete', ja: '削除確認', ko: '삭제 확인' },
@@ -1208,7 +1362,13 @@ const langDict: Record<string, Record<string, string>> = {
 
   selectedFrames: { zh: '已选帧', en: 'Selected Frames', ja: '選択済みフレーム', ko: '선택된 프레임' },
 
-  frameClickHint: { zh: '点击缩略图编辑；点击复选框选择；Shift+点击连续选择', en: 'Click thumbnail to edit; checkbox to select; Shift+click range select', ja: 'サムネイルクリックで編集；チェックボックスで選択；Shift+クリックで範囲選択', ko: '썸네일 클릭으로 편집; 체크박스로 선택; Shift+클릭 범위 선택' },
+  frameClickHint: { zh: '点击缩略图编辑；复选框选择；Shift+点击连续选择；Ctrl+点击复制；Alt+点击删除；Ctrl+Z 撤销', en: 'Click thumbnail to edit; checkbox to select; Shift+click range; Ctrl+click copy; Alt+click delete; Ctrl+Z undo', ja: 'サムネイルクリックで編集；チェックボックスで選択；Shift+クリック範囲；Ctrl+クリック複製；Alt+クリック削除；Ctrl+Z元に戻す', ko: '썸네일 클릭 편집; 체크박스 선택; Shift+클릭 범위; Ctrl+클릭 복사; Alt+클릭 삭제; Ctrl+Z 실행 취소' },
+
+  frameCopied: { zh: '已复制帧到下一帧', en: 'Frame copied to next', ja: 'フレームを次にコピーしました', ko: '프레임을 다음으로 복사했습니다' },
+
+  frameDeleted: { zh: '已删除帧', en: 'Frame deleted', ja: 'フレームを削除しました', ko: '프레임이 삭제되었습니다' },
+
+  undoSuccess: { zh: '已撤销', en: 'Undo successful', ja: '元に戻しました', ko: '실행 취소됨' },
 
   previewFps: { zh: '预览 FPS', en: 'Preview FPS', ja: 'プレビューFPS', ko: '미리보기 FPS' },
 
@@ -1313,6 +1473,61 @@ const langDict: Record<string, Record<string, string>> = {
 
   downloadJson: { zh: '下载 JSON 元数据', en: 'Download JSON', ja: 'JSONダウンロード', ko: 'JSON 다운로드' },
 
+  // 精灵图归一化相关翻译
+  normalizeTitle: { zh: '归一化', en: 'Normalize', ja: '正規化', ko: '정규화' },
+  normalizeHelp: { zh: '裁掉透明边缘并统一画布尺寸，解决不同角色精灵图大小不一的问题', en: 'Trim transparent edges and unify canvas size to fix inconsistent sprite sizes across characters', ja: '透明な余白を切り取り、キャンバスサイズを統一してキャラクター間のスプライトサイズ不一致を解決', ko: '투명 여백을 잘라내고 캔버스 크기를 통일하여 캐릭터 간 스프라이트 크기 불일치 해결' },
+  normalizeMode: { zh: '归一化模式', en: 'Mode', ja: 'モード', ko: '모드' },
+  normalizeModeUniform: { zh: '统一画布+trim', en: 'Uniform Canvas + Trim', ja: '統一キャンバス+トリム', ko: '통일 캔버스+트림' },
+  normalizeModeBaseline: { zh: '基准线缩放', en: 'Baseline Scale', ja: 'ベースラインスケール', ko: '베이스라인 스케일' },
+  normalizeCanvasW: { zh: '画布宽', en: 'Canvas W', ja: 'キャンバス幅', ko: '캔버스 너비' },
+  normalizeCanvasH: { zh: '画布高', en: 'Canvas H', ja: 'キャンバス高', ko: '캔버스 높이' },
+  normalizeScaleMode: { zh: '缩放基准', en: 'Scale Mode', ja: 'スケール基準', ko: '스케일 기준' },
+  normalizeScaleMax: { zh: '以最大角色为基准（推荐）', en: 'By largest character (recommended)', ja: '最大キャラ基準（推奨）', ko: '가장 큰 캐릭터 기준（권장）' },
+  normalizeScaleFit: { zh: '填充画布（强制等高）', en: 'Fill canvas (force equal height)', ja: 'キャンバス埋め（強制等高）', ko: '캔버스 채우기（강제 등고）' },
+  normalizeScaleCustom: { zh: '自定义比例', en: 'Custom scale', ja: 'カスタム倍率', ko: '사용자 정의 배율' },
+  normalizeCustomScale: { zh: '缩放比例', en: 'Scale', ja: '倍率', ko: '배율' },
+  normalizeAlign: { zh: '对齐方式', en: 'Alignment', ja: '整列', ko: '정렬' },
+  normalizeAlignBottom: { zh: '底部居中', en: 'Bottom Center', ja: '下中央', ko: '하단 중앙' },
+  normalizeAlignCenter: { zh: '居中', en: 'Center', ja: '中央', ko: '중앙' },
+  normalizeAlignTop: { zh: '顶部居中', en: 'Top Center', ja: '上中央', ko: '상단 중앙' },
+  normalizePadding: { zh: '边距', en: 'Padding', ja: '余白', ko: '여백' },
+  normalizeTargetHeight: { zh: '目标高度', en: 'Target Height', ja: '目標高さ', ko: '목표 높이' },
+  normalizeBaselineY: { zh: '基准线 Y', en: 'Baseline Y', ja: 'ベースライン Y', ko: '베이스라인 Y' },
+
+  // 精灵图归一化独立页面相关翻译
+  spriteNormalizer: { zh: '精灵图处理', en: 'Sprite Processing', ja: 'スプライト処理', ko: '스프라이트 처리' },
+  spriteNormalizerPage: { zh: '角色统一', en: 'Character Unification', ja: 'キャラクター統一', ko: '캐릭터 통일' },
+  normalizerStep1: { zh: '上传·切分', en: 'Upload·Slice', ja: 'アップロード·分割', ko: '업로드·분할' },
+  normalizerStep2: { zh: '选择归一化方式', en: 'Choose Mode', ja: 'モード選択', ko: '모드 선택' },
+  normalizerStep3: { zh: '预览对比', en: 'Preview Compare', ja: 'プレビュー比較', ko: '미리보기 비교' },
+  normalizerStep4: { zh: '导出结果', en: 'Export', ja: 'エクスポート', ko: '내보내기' },
+  normalizerUploadTitle: { zh: '上传精灵图（支持批量多角色）', en: 'Upload Sprite (Batch Multi-Char)', ja: 'スプライトをアップロード（複数キャラ対応）', ko: '스프라이트 업로드（다중 캐릭터）' },
+  normalizerUploadHelp: { zh: '上传一张或多张精灵图，系统按列数切分为独立帧；多张图会作为不同角色批量归一化', en: 'Upload one or more sprite sheets, sliced by columns; multiple sheets are normalized together as different characters', ja: '1枚以上のスプライトをアップロード、列数で分割。複数枚は異なるキャラとして一括正規化', ko: '하나 이상의 스프라이트를 업로드하고 열 수로 분할. 여러 장은 서로 다른 캐릭터로 일괄 정규화' },
+  normalizerModeTitle: { zh: '归一化方式', en: 'Normalize Mode', ja: '正規化モード', ko: '정규화 모드' },
+  normalizerModeAnchor: { zh: '锚点对齐', en: 'Anchor Align', ja: 'アンカー整列', ko: '앵커 정렬' },
+  normalizerRun: { zh: '开始归一化', en: 'Run Normalize', ja: '正規化開始', ko: '정규화 실행' },
+  normalizerPreviewTitle: { zh: '前后对比预览', en: 'Before/After Compare', ja: '前後比較プレビュー', ko: '전후 비교 미리보기' },
+  normalizerCrossCharTitle: { zh: '跨角色并排对比', en: 'Cross-Character Compare', ja: 'キャラ間並列比較', ko: '캐릭터 간 나란히 비교' },
+  normalizerDownloadAll: { zh: '全部打包 ZIP', en: 'Download All (ZIP)', ja: '全てZIPでダウンロード', ko: '전체 ZIP 다운로드' },
+  normalizerAnchorTip: { zh: '点击图像设置锚点（通常是脚底中心），归一化时所有帧锚点对齐到统一画布同一位置', en: 'Click to set anchor (usually foot center); all frames aligned to same position on canvas', ja: 'クリックでアンカー設定（通常は足元中央）。全フレームのアンカーがキャンバスの同じ位置に整列', ko: '클릭으로 앵커 설정 (보통 발 중앙). 모든 프레임의 앵커가 캔버스의 같은 위치에 정렬' },
+  normalizerSelectChar: { zh: '角色', en: 'Character', ja: 'キャラクター', ko: '캐릭터' },
+  normalizerFrame: { zh: '帧', en: 'Frame', ja: 'フレーム', ko: '프레임' },
+  normalizerCols: { zh: '列数', en: 'Columns', ja: '列数', ko: '열 수' },
+  normalizerRows: { zh: '行数', en: 'Rows', ja: '行数', ko: '행 수' },
+  normalizerFrames: { zh: '帧', en: 'frames', ja: 'フレーム', ko: '프레임' },
+  normalizerSingleCharHint: { zh: '归一化是跨角色统一功能，单角色看不出差异。建议上传多个不同大小的角色精灵图。', en: 'Normalization is a cross-character feature. Upload multiple sprites of different sizes to see the effect.', ja: '正規化はキャラクター間統合機能です。異なるサイズのキャラクターを複数アップロードしてください。', ko: '정규화는 캐릭터 간 통합 기능입니다. 다른 크기의 캐릭터를 여러 개 업로드하세요.' },
+  normalizerUploaded: { zh: '已上传并切分', en: 'Uploaded & sliced', ja: 'アップロード・分割完了', ko: '업로드 및 분할 완료' },
+  normalizerUploadFail: { zh: '上传失败', en: 'Upload failed', ja: 'アップロード失敗', ko: '업로드 실패' },
+  normalizerResliced: { zh: '已重新切分', en: 'Resliced', ja: '再分割完了', ko: '재분할 완료' },
+  normalizerProcessing: { zh: '正在归一化...', en: 'Normalizing...', ja: '正規化中...', ko: '정규화 중...' },
+  normalizerDone: { zh: '归一化完成', en: 'Normalize done', ja: '正規化完了', ko: '정규화 완료' },
+  normalizerFail: { zh: '归一化失败', en: 'Normalize failed', ja: '正規化失敗', ko: '정규화 실패' },
+  normalizerDownloaded: { zh: '已下载', en: 'Downloaded', ja: 'ダウンロード完了', ko: '다운로드 완료' },
+  normalizerAnchorSet: { zh: '锚点已设置', en: 'Anchor set', ja: 'アンカー設定完了', ko: '앵커 설정 완료' },
+  remove: { zh: '移除', en: 'Remove', ja: '削除', ko: '제거' },
+  nextStep: { zh: '下一步', en: 'Next', ja: '次へ', ko: '다음' },
+  prevStep: { zh: '上一步', en: 'Back', ja: '前へ', ko: '이전' },
+
   preview: { zh: '预览', en: 'Preview', ja: 'プレビュー', ko: '미리보기' },
 
   sourceImages: { zh: '源图像', en: 'Source Images', ja: 'ソース画像', ko: '소스 이미지' },
@@ -1385,6 +1600,30 @@ const langDict: Record<string, Record<string, string>> = {
 
   watermark: { zh: '水印去除', en: 'Watermark', ja: '透かし除去', ko: '워터마크 제거' },
 
+  freeCanvas: { zh: '自由画布', en: 'Free Canvas', ja: 'フリーキャンバス', ko: '프리 캔버스' }, // 自由画布模式翻译（原 OpenCV 自定义抠图）
+
+  freeCanvasDesc: { zh: '自由画布：支持魔棒/快速选择/对象选择/橡皮擦/画笔/自由选取工具', en: 'Free Canvas: magic wand / quick select / object select / eraser / paint brush / free select', ja: 'フリーキャンバス：魔杖/クイック選択/オブジェクト選択/消しゴム/ブラシ/自由選択', ko: '프리 캔버스: 매직봉/빠른 선택/개체 선택/지우개/브러시/자유 선택' }, // 自由画布描述
+
+  mattingRembgWeb: { zh: 'RembgWeb (AI)', en: 'RembgWeb (AI)', ja: 'RembgWeb (AI)', ko: 'RembgWeb (AI)' },
+
+  mattingTransformersRmbg: { zh: 'RMBG-1.4 (AI)', en: 'RMBG-1.4 (AI)', ja: 'RMBG-1.4 (AI)', ko: 'RMBG-1.4 (AI)' },
+
+  mattingGLChromaKey: { zh: 'gl-chromakey (WebGL2)', en: 'gl-chromakey (WebGL2)', ja: 'gl-chromakey (WebGL2)', ko: 'gl-chromakey (WebGL2)' },
+
+  aiModelSelect: { zh: 'AI 模型', en: 'AI Model', ja: 'AI モデル', ko: 'AI 모델' },
+
+  runAiMatting: { zh: '运行 AI 抠图', en: 'Run AI Matting', ja: 'AI切り抜き実行', ko: 'AI 마팅 실행' },
+
+  runGLChromaKey: { zh: '运行 WebGL 抠图', en: 'Run WebGL Matting', ja: 'WebGL切り抜き実行', ko: 'WebGL 마팅 실행' },
+
+  aiMattingLoading: { zh: 'AI 处理中...', en: 'AI processing...', ja: 'AI処理中...', ko: 'AI 처리 중...' },
+
+  aiMattingLoadingHint: { zh: '首次加载需下载模型（已切换国内镜像），请耐心等待', en: 'First load downloads model (via CN mirror), please wait', ja: '初回はモデルをダウンロードするためお待ちください', ko: '첫 로드 시 모델을 다운로드하니 기다려 주세요' },
+
+  aiMattingNotSupported: { zh: '当前浏览器不支持 AI 抠图（需 WebAssembly）', en: 'Browser does not support AI matting (requires WebAssembly)', ja: 'ブラウザがAI切り抜きに対応していません（WebAssemblyが必要）', ko: '브라우저가 AI 마팅을 지원하지 않습니다 (WebAssembly 필요)' },
+
+  aiMattingHint: { zh: 'AI 抠图结果会缓存，调整后处理参数实时生效；切换帧或模式需重新运行', en: 'AI result is cached, post-processing applies in real-time; switching frame or mode requires re-run', ja: 'AI結果はキャッシュされ、後処理はリアルタイムで適用。フレーム/モード切替時は再実行が必要', ko: 'AI 결과는 캐시되며 후처리는 실시간 적용. 프레임/모드 전환 시 재실행 필요' },
+
   manualSelect: { zh: '手动框选', en: 'Box Select', ja: '範囲選択', ko: '영역 선택' },
 
   manualSelectHint: { zh: '拖拽框选区域→松手去除框内像素', en: 'Drag to select area, release to erase', ja: 'ドラッグ選択→リリースで削除', ko: '드래그 선택→해제로 삭제' },
@@ -1402,6 +1641,9 @@ const langDict: Record<string, Record<string, string>> = {
   feather: { zh: '羽化', en: 'Feather', ja: 'フェザー', ko: '페더' },
 
   edgeErosion: { zh: '边缘侵蚀', en: 'Edge Erosion', ja: 'エッジ浸食', ko: '에지 침식' },
+  despill: { zh: '去溢色', en: 'Despill', ja: '色漏れ除去', ko: '색 번짐 제거' },
+  colorSpread: { zh: '色彩增幅', en: 'Color Spread', ja: '色広がり', ko: '색 확산' },
+  edgeSpread: { zh: '边缘增幅', en: 'Edge Spread', ja: 'エッジ広がり', ko: '가장자리 확산' },
 
   clusters: { zh: '聚类数', en: 'Clusters', ja: 'クラスタ数', ko: '클리스터 수' },
 
@@ -1678,6 +1920,7 @@ const currentScreenTitle = computed(() => {
     'ai-concept': t('aiWorkshop'),
     'media-process': t('mediaProcess'),
     'sequence-frame': t('seqWorkshop'),
+    'sprite-normalizer': t('spriteNormalizer'),
     'resource-library': t('resourceLibrary'),
   }
   return titles[currentScreen.value] || currentScreen.value
@@ -1781,7 +2024,7 @@ function onConfirmDialogCancel() {
 
 
 
-const groups = reactive({ ai: true, media: true, frame: true })
+const groups = reactive({ ai: true, media: true, frame: true, normalizer: true })
 
 
 
@@ -1867,6 +2110,24 @@ const loadingText = ref('')
 
 function navigate(screen: string) { currentScreen.value = screen; statusText.value = t('ready') }
 
+// 复制 QQ 群号到剪贴板
+function copyQQGroup() {
+  navigator.clipboard.writeText('701779331').then(() => {
+    showToast('已复制群号：701779331', 'success')
+  }).catch(() => {
+    showToast('复制失败，请手动复制：701779331', 'warning')
+  })
+}
+
+// QQ 群二维码加载失败（未放置二维码文件）时隐藏破图
+function onQrImgError(e: Event) {
+  const el = e.target as HTMLImageElement | null
+  if (el) el.style.display = 'none'
+}
+
+// QQ 群二维码地址（运行时变量，避免被 Vite 静态资源解析；部署在 /ArtForgeAi/ 子路径下也正确）
+const qqGroupQr = import.meta.env.BASE_URL + 'qq-group-qrcode.png'
+
 function goSub(screen: string, tab: string) {
 
   currentScreen.value = screen
@@ -1874,6 +2135,8 @@ function goSub(screen: string, tab: string) {
   if (screen === 'ai-concept') aiTab.value = tab
 
   if (screen === 'sequence-frame') seqTab.value = tab
+
+  if (screen === 'media-process') mediaTab.value = tab
 
   statusText.value = t('ready')
 
@@ -1995,12 +2258,10 @@ async function fetchApiModels() {
   apiFetchingModels.value = true
   apiAvailableModels.value = []
   try {
-    console.log('[fetchApiModels] 开始请求', target)
     // SD WebUI 接口
     if (apiProvider.value === 'sd') {
       const res = await fetch(target, { mode: 'cors' })
       const text = await res.text()
-      console.log('[fetchApiModels] SD 响应', res.status, text.slice(0, 200))
       if (!res.ok) throw new Error(text || res.status + ' ' + res.statusText)
       const data = JSON.parse(text)
       apiAvailableModels.value = (data || []).map((m: any) => m.model_name || m.title || String(m)).filter(Boolean)
@@ -2008,13 +2269,8 @@ async function fetchApiModels() {
       // OpenAI 兼容接口
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (apiKey.value.trim()) headers['Authorization'] = 'Bearer ' + apiKey.value.trim()
-      // 打印请求头（隐藏 API Key 大部分内容，仅保留前 15 位便于排查）
-      const logHeaders = { ...headers }
-      if (logHeaders.Authorization) logHeaders.Authorization = logHeaders.Authorization.slice(0, 15) + '...'
-      console.log('[fetchApiModels] OpenAI 请求头', logHeaders)
       const res = await fetch(target, { mode: 'cors', headers })
       const text = await res.text()
-      console.log('[fetchApiModels] OpenAI 响应', res.status, text.slice(0, 200))
       if (!res.ok) throw new Error(text || res.status + ' ' + res.statusText)
       const data = JSON.parse(text)
       apiAvailableModels.value = (data.data || data.models || data || []).map((m: any) => m.id || m.model || m.name || String(m)).filter(Boolean)

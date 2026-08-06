@@ -1,11 +1,17 @@
 {
   "name": "artforgeai-web",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "build:electron": "vue-tsc --noEmit && vite build --mode electron --base ./",
+    "dist": "npm run build:electron && electron-builder",
+    "dist:win": "npm run build:electron && electron-builder --win",
+    "dist:mac": "npm run build:electron && electron-builder --mac",
+    "dist:linux": "npm run build:electron && electron-builder --linux",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview",
     "deploy": "gh-pages -d dist",
@@ -18,9 +24,12 @@
     "@vitejs/plugin-vue": "^6.0.7",
     "autoprefixer": "^10.5.2",
     "canvas": "^3.2.3",
+    "electron": "^43.2.0",
+    "electron-builder": "^26.15.3",
     "gh-pages": "^6.3.0",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.15",
+    "sharp": "^0.35.3",
     "tailwindcss": "^3.4.19",
     "typescript": "~6.0.2",
     "vite": "^8.1.0",
@@ -28,14 +37,67 @@
     "vue-tsc": "^2.2.12"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
     "@vueuse/core": "^14.3.0",
     "file-saver": "^2.0.5",
     "gif.js": "^0.2.0",
+    "gl-chromakey": "^2.0.0",
     "idb": "^8.0.3",
     "jszip": "^3.10.1",
+    "onnxruntime-web": "^1.27.0",
     "pica": "^10.0.2",
     "pinia": "^3.0.4",
     "vue": "^3.5.39",
     "vue-router": "^4.6.4"
+  },
+  "build": {
+    "appId": "com.artforgeai.desktop",
+    "productName": "ArtForgeAI",
+    "copyright": "Copyright © 2026 ArtForgeAI",
+    "icon": "electron/build/icon.ico",
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "electron/build"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "electron/build/**/*"
+    ],
+    "win": {
+      "icon": "electron/build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "ArtForgeAI-${version}-${type}.${ext}"
+    },
+    "nsis": {
+      "artifactName": "ArtForgeAI-${version}-setup.${ext}",
+      "shortcutName": "ArtForgeAI",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "portable": {
+      "artifactName": "ArtForgeAI-${version}-portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.graphics-design"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Graphics",
+      "artifactName": "ArtForgeAI-${version}.${ext}"
+    }
   }
 }

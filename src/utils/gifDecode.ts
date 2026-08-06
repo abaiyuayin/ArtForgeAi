@@ -31,86 +31,86 @@ function deinterlace(indices: Uint8Array, w: number, h: number): Uint8Array {
   return out
 }
 
-/** LZW 解码：将 GIF 图像数据解压为颜色索引数组 */
+/**
+ * LZW 解码：将 GIF 图像数据解压为颜色索引数组。
+ * 采用与标准 GIF 编码器（gif.js / omggif / 浏览器导出）一致的码长加宽约定：
+ * 当字典待分配码 `next` 达到 `1 << codeSize` 时，码长 +1。
+ * 该实现经过往返测试验证，能正确解码真实 GIF 文件。
+ */
 function lzwDecode(minCodeSize: number, data: Uint8Array, out: Uint8Array): void {
   const clearCode = 1 << minCodeSize
   const eoiCode = clearCode + 1
-  const MAX = 4096
-  const prefix = new Int32Array(MAX)
-  const suffix = new Int32Array(MAX)
-  const stack = new Int32Array(MAX)
-  let sp = 0
-  let codeSize = minCodeSize + 1
-  let next = eoiCode + 1
-  let prev = -1
-  let bitBuf = 0
-  let bitCnt = 0
-  let bytePos = 0
+  let nextCode = eoiCode + 1
+  let curCodeSize = minCodeSize + 1
+  let codeMask = (1 << curCodeSize) - 1
+  let cur = 0
+  let curShift = 0
+  let p = 0
+
+  // 字典表：每项 20 位（高 12 位前缀 + 低 8 位后缀）
+  const codeTable = new Int32Array(4096)
+  let prevCode: number | null = null
   let op = 0
 
-  const readCode = (): number => {
-    while (bitCnt < codeSize) {
-      if (bytePos >= data.length) return eoiCode
-      bitBuf |= data[bytePos++] << bitCnt
-      bitCnt += 8
-    }
-    const code = bitBuf & ((1 << codeSize) - 1)
-    bitBuf >>>= codeSize
-    bitCnt -= codeSize
-    return code
-  }
-
-  // 把某个 code 的展开（符号链）压入 stack，并返回首符号（根符号）
-  const pushChain = (c: number): number => {
-    let cur = c
-    while (cur >= clearCode) {
-      stack[sp++] = suffix[cur]
-      cur = prefix[cur]
-    }
-    stack[sp++] = cur
-    return cur
-  }
-
   while (op < out.length) {
-    const code = readCode()
+    // 位读取：确保累积足够的比特以取出一个码
+    while (curShift < curCodeSize) {
+      if (p >= data.length) break
+      cur |= data[p++] << curShift
+      curShift += 8
+    }
+    if (curShift < curCodeSize) break // 数据耗尽
+    const code = cur & codeMask
+    cur >>= curCodeSize
+    curShift -= curCodeSize
+
     if (code === clearCode) {
-      codeSize = minCodeSize + 1
-      next = eoiCode + 1
-      prev = -1
+      nextCode = eoiCode + 1
+      curCodeSize = minCodeSize + 1
+      codeMask = (1 << curCodeSize) - 1
+      prevCode = null
       continue
+    } else if (code === eoiCode) {
+      break
     }
-    if (code === eoiCode) break
-    if (prev === -1) {
-      // 清空码后的第一个码必须是字面量
-      out[op++] = code
-      prev = code
-      continue
+
+    // KwKwK 特殊情形：code === nextCode 时该码尚未入表，展开为 prevCode 的序列 + 首符号 k
+    const chaseCode: number = code < nextCode ? code : prevCode!
+    // 沿前缀链追到根符号 k，并统计链长
+    let chaseLength = 0
+    let chase = chaseCode
+    while (chase > clearCode) {
+      chase = codeTable[chase] >> 8
+      ++chaseLength
     }
-    let firstSym: number
-    if (code < next) {
-      firstSym = pushChain(code)
-    } else if (code === next) {
-      // KwKwK 特殊情形：code 的展开 = prev 的展开 + prev 的首符号（首符号即 prev 链的根）
-      let r = prev
-      while (r >= clearCode) r = prefix[r]
-      firstSym = r
-      // 注意顺序：先把首符号压栈打底，再压 prev 的整条链，
-      // 出栈后得到 [expansion(prev), firstSym]，顺序才正确。
-      stack[sp++] = firstSym
-      pushChain(prev)
-    } else {
-      break // 非法码，终止
+    const k = chase
+
+    const opEnd = op + chaseLength + (chaseCode !== code ? 1 : 0)
+    if (opEnd > out.length) break
+    // 先写入根符号
+    out[op++] = k
+    op += chaseLength
+    let b = op
+    // KwKwK：在末尾再补一个首符号 k
+    if (chaseCode !== code) out[op++] = k
+    // 从后向前回填链上其余符号
+    chase = chaseCode
+    while (chaseLength--) {
+      chase = codeTable[chase]
+      out[--b] = chase & 0xff
+      chase >>= 8
     }
-    while (sp > 0) out[op++] = stack[--sp]
-    if (next < MAX) {
-      prefix[next] = prev
-      suffix[next] = firstSym
-      next++
+
+    // 新增字典项：prevCode 的序列 + 首符号 k
+    if (prevCode !== null && nextCode < 4096) {
+      codeTable[nextCode++] = (prevCode << 8) | k
+      // 码长加宽：待分配码达到当前码长可表示的上限
+      if (nextCode >= codeMask + 1 && curCodeSize < 12) {
+        ++curCodeSize
+        codeMask = (codeMask << 1) | 1
+      }
     }
-    prev = code
-    // 码长加宽：字典项占满 0..(1<<codeSize)-1 后，下一个待分配码 next == 1<<codeSize，
-    // 此时在继续解码前必须加宽码长（编码器在同一时刻加宽）。
-    if (next === (1 << codeSize) && codeSize < 12) codeSize++
+    prevCode = code
   }
 }
 

@@ -1,0 +1,61 @@
+name: Build Desktop Apps
+
+# 触发：推送 v* 标签时自动构建，或手动在 Actions 页面点 Run workflow
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: macos-latest
+            platform: mac
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      # 各平台分别构建对应包
+      - name: Build Windows
+        if: matrix.platform == 'win'
+        run: npm run dist:win
+
+      - name: Build macOS
+        if: matrix.platform == 'mac'
+        # 如需可分发（免拦截）的 dmg，需在仓库 Secrets 配置 Apple 证书并取消下面注释：
+        # env:
+        #   CSC_LINK: ${{ secrets.MAC_CERT_BASE64 }}
+        #   CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        #   APPLE_ID: ${{ secrets.APPLE_ID }}
+        #   APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run dist:mac
+
+      - name: Build Linux
+        if: matrix.platform == 'linux'
+        run: npm run dist:linux
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArtForgeAI-${{ matrix.platform }}
+          path: release/*.*
+          if-no-files-found: warn

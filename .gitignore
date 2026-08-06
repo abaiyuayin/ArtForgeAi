@@ -10,6 +10,9 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# Electron 打包产物（不进项目仓库）
+release/
+release-new/
 *.local
 
 # Editor directories and files

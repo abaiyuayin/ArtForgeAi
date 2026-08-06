@@ -24,7 +24,9 @@ function lzwEncode(minCodeSize: number, indices: Uint8Array): Uint8Array {
       writeCode(table.get(w)!)
       table.set(combined, next)
       next++
-      if (next === (1 << codeSize) && codeSize < 12) codeSize++
+      // 标准 GIF LZW 码长加宽约定：待分配码达到 (1<<codeSize)+1 时加宽，
+      // 与解码端 `next >= codeMask+1`（即 next === 1<<codeSize）配对，与真实 GIF 一致。
+      if (next === (1 << codeSize) + 1 && codeSize < 12) codeSize++
       w = k
     }
   }

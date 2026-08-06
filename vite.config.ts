@@ -47,9 +47,23 @@ export default defineConfig({
   plugins: [fixHtmlEmitPlugin(), vue()],
   root: realRoot,
   base: '/ArtForgeAi/',
+  // 固定开发服务器端口为 4178，避免每次启动端口漂移
+  server: {
+    port: 4178,
+    strictPort: true, // 端口被占用时直接报错，不自动切换
+    host: '0.0.0.0', // 允许局域网 IP 访问
+  },
+  preview: {
+    port: 4178,
+    strictPort: true,
+    host: '0.0.0.0',
+  },
   build: {
     rollupOptions: {
       input: path.join(realRoot, 'index.html'),
     },
+    // 不清空 outDir：避开 WorkBuddy safe-delete 对 dist 批量删除的拦截（构建只覆盖同名文件，
+    // 残留旧 hash 产物无害；CI 平台无此限制，可正常清理）
+    emptyOutDir: false,
   },
 })
