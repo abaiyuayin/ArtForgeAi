@@ -2,7 +2,7 @@
 
 ArtForgeAI 是一款面向独立游戏开发者的**本地离线美术资产工作台**。所有核心功能均在浏览器端运行，素材使用 IndexedDB 存储在本地，无需上传云端，无需订阅，完全开源免费。
 
-> 当前版本：v0.5.0 · MIT License
+> 当前版本：v0.7.0 · MIT License
 
 ---
 
@@ -119,6 +119,33 @@ artforgeai-web/
 
 ## 更新日志
 
+### v0.7.0（2026-08-07）
+
+> feat: 新增自由画布抠图、音频处理、视频转音频、精灵裁剪等模块，并修复帧编辑器多项问题
+
+**新功能**
+- 帧编辑器自由画布模式（OpenCV）：魔棒 / 快速选择 / 对象选择 / 自由选取 / 橡皮擦 / 画笔，纯 JS 实现，无需加载 opencv.js
+- 音频处理页面（audio-process）
+- 视频转音频页面（video-to-audio）
+- 精灵图裁剪编辑弹窗（SpriteEditorModal / sprite-trim）
+- 图片增强工具（imageEnhance）
+- 桌面端：外链改用系统默认浏览器打开（Electron setWindowOpenHandler + shell.openExternal）
+
+**优化与修复**
+- 帧编辑器：画笔 / 橡皮擦现受选区蒙版限制，仅在选区内生效（修复选区外误涂 / 误擦）
+- 帧编辑器：新增 Ctrl+D 清空选区快捷键
+- 帧编辑器：关闭编辑器及切换抠图模式时清空选区
+- 帧编辑器：修复编辑未保存、确认关闭后重开，模式下拉框点击无反应的问题（清理残留 window 监听与拖拽状态）
+- 抠图算法 matting 增强与修复
+- GIF 解码 gifDecode 修复
+- 精灵边界检测 spriteBounds 重构
+- 工作区及各转序列帧页面交互优化
+- vite 配置调整（fixHtmlEmit 插件、关闭 emptyOutDir 以兼容平台安全删除限制）
+
+**其他**
+- 新增 Electron 打包配置与构建脚本、CI workflow（.github）
+- 依赖升级并更新 package-lock.json
+
 ### v0.5.0（2026-07-14）
 - **新增** 精灵图裁剪功能：上传精灵图按行列裁剪为独立 PNG 帧图
 - **重写** 帧编辑器流水线架构：抠图 + 水印可叠加，不再互斥
@@ -150,3 +177,4 @@ artforgeai-web/
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
+
