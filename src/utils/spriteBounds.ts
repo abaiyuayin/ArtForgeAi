@@ -25,7 +25,7 @@ export interface TrimResult {
 export type ScaleMode = 'max' | 'fit' | 'custom'
 
 // 对齐方式
-export type AlignMode = 'bottom-center' | 'center' | 'top-center'
+export type AlignMode = 'bottom-center' | 'center' | 'top-center' | 'bottom'
 
 // 归一化选项（统一画布模式）
 export interface NormalizeOptions {
@@ -787,13 +787,14 @@ function getBottomAnchorX(imgData: ImageData): number {
 // 所有帧的脚底包围盒中心对齐到画布水平中点 → 角色站得稳。
 export function trimAndAlignFrames(
   frames: ImageData[],
-  opts: { align?: AlignMode; strict?: boolean } = {}
+  opts: { align?: AlignMode; strict?: boolean; useMainBody?: boolean } = {}
 ): { data: ImageData; width: number; height: number }[] {
   const align = opts.align || 'bottom-center'
   const strict = opts.strict !== false
+  const useBody = opts.useMainBody !== false  // 默认启用主体识别（向后兼容）
 
-  // 1. 每帧 trim（严格阈值 → 更紧凑）
-  const trimmed = frames.map(f => trimImageData(f, strict))
+  // 1. 每帧 trim（strict 阈值控制 alpha 下限；useMainBody 控制是否做主体识别）
+  const trimmed = frames.map(f => trimImageData(f, strict, useBody))
 
   // 2. 取最大内容尺寸作为统一画布
   let maxW = 1
@@ -827,6 +828,29 @@ export function trimAndAlignFrames(
         }
       }
       return { data: canvas, width: maxW, height: maxH }
+    })
+  }
+
+  // bottom：脚底齐平（各自尺寸）—— 高度统一为 maxH 使脚底对齐同一基线，宽度保留每帧自然宽度
+  if (align === 'bottom') {
+    return trimmed.map(t => {
+      const w = Math.max(1, t.bounds.w)
+      const h = maxH
+      const y = maxH - t.bounds.h
+      const canvas = createImageData(w, h)
+      for (let row = 0; row < t.bounds.h; row++) {
+        for (let col = 0; col < t.bounds.w; col++) {
+          const dy = y + row
+          if (dy < 0 || dy >= h) continue
+          const srcIdx = (row * t.bounds.w + col) * 4
+          const dstIdx = (dy * w + col) * 4
+          canvas.data[dstIdx] = t.data.data[srcIdx]
+          canvas.data[dstIdx + 1] = t.data.data[srcIdx + 1]
+          canvas.data[dstIdx + 2] = t.data.data[srcIdx + 2]
+          canvas.data[dstIdx + 3] = t.data.data[srcIdx + 3]
+        }
+      }
+      return { data: canvas, width: w, height: h }
     })
   }
 

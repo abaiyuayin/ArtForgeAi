@@ -14,6 +14,7 @@ import HelpBtn from '../components/HelpBtn.vue'
 
 import FrameEditor from '../components/FrameEditor.vue'
 import SpriteEditorModal from '../components/SpriteEditorModal.vue'
+import ZoomableImage from '../components/ZoomableImage.vue'
 
 const t = inject<(key: string) => string>('t', (key) => key)
 const gifStepLabels = computed(() => [t('gifStep1'), t('gifStep2'), t('gifStep3')])
@@ -940,9 +941,9 @@ watch(() => gif.export.cols, () => {
 
 // 从处理页返回 GIF 上传/裁剪页时，重新绘制裁剪与时间预览
 
-watch(() => gif.step, () => {
+watch(() => gif.step, (s, old) => {
 
-  if (gif.step === 1 && gif.sourceFrames.length) {
+  if (s === 1 && gif.sourceFrames.length) {
 
     nextTick(() => {
 
@@ -955,6 +956,16 @@ watch(() => gif.step, () => {
       startGifRangePreview()
 
     })
+
+  } else if (s === 2) {
+
+    // 进入帧预览步骤后自动循环播放右方预览，无需手动点播放
+    nextTick(() => { if (!gif.playing && gif.frames.some(f => f.selected)) toggleGifPreview() })
+
+  } else if (old === 2) {
+
+    // 离开帧预览步骤时停止后台循环，避免对已卸载画布空转
+    if (gif.playing) { gif.playing = false; if (gifAnimRaf) { clearTimeout(gifAnimRaf); gifAnimRaf = null } }
 
   }
 
@@ -1215,6 +1226,93 @@ async function trimSpritePreview(previewUrl: string, target: { preview: string; 
   }
 }
 
+// ============ 导出动画预览（步骤 3 右侧）：直观查看帧序列动效 ============
+const gifExportAnimCanvas = ref<HTMLCanvasElement | null>(null)
+const gifExportPlaying = ref(false)
+const gifExportAnimFrame = ref(0)
+let gifExportAnimTimer: ReturnType<typeof setTimeout> | null = null
+
+// 播放序列：优先播放选中帧，无选中则播放全部
+const gifExportFrames = computed(() => {
+  const selected = gif.frames.filter(f => f.selected)
+  return selected.length ? selected : gif.frames
+})
+
+// 按 DPR 适配画布尺寸，返回已缩放的 2D 上下文
+function setupGifExportCanvas(c: HTMLCanvasElement) {
+  const rect = c.getBoundingClientRect()
+  const dpr = window.devicePixelRatio || 1
+  c.width = Math.max(1, Math.floor(rect.width * dpr))
+  c.height = Math.max(1, Math.floor(rect.height * dpr))
+  const ctx = c.getContext('2d')!
+  ctx.scale(dpr, dpr)
+  return { ctx, rect }
+}
+
+function drawGifExportAnimFrame() {
+  const c = gifExportAnimCanvas.value
+  if (!c) return
+  const frames = gifExportFrames.value
+  if (!frames.length) return
+  const { ctx, rect } = setupGifExportCanvas(c)
+  ctx.fillStyle = '#0e0e14'
+  ctx.fillRect(0, 0, rect.width, rect.height)
+  const url = frames[gifExportAnimFrame.value % frames.length].url
+  const img = new Image()
+  img.onload = () => {
+    const scale = Math.min(rect.width / img.width, rect.height / img.height)
+    const w = img.width * scale, h = img.height * scale
+    ctx.drawImage(img, (rect.width - w) / 2, (rect.height - h) / 2, w, h)
+  }
+  img.src = url
+}
+
+function playGifExportAnimLoop() {
+  if (!gifExportPlaying.value || gif.step !== 3) { gifExportPlaying.value = false; return }
+  const frames = gifExportFrames.value
+  if (!frames.length) { gifExportPlaying.value = false; return }
+  drawGifExportAnimFrame()
+  gifExportAnimFrame.value = (gifExportAnimFrame.value + 1) % frames.length
+  // GIF 格式按导出的帧延时播放，其余格式沿用帧列表预览速度
+  const fps = gif.export.format === 'gif'
+    ? Math.max(1, Math.round(1000 / Math.max(20, gif.export.delay)))
+    : (gif.previewFps || 10)
+  gifExportAnimTimer = setTimeout(playGifExportAnimLoop, 1000 / fps)
+}
+
+function toggleGifExportAnim() {
+  if (gifExportPlaying.value) {
+    stopGifExportAnim()
+  } else {
+    if (!gifExportFrames.value.length) return
+    gifExportPlaying.value = true
+    gifExportAnimFrame.value = 0
+    playGifExportAnimLoop()
+  }
+}
+
+function stopGifExportAnim() {
+  gifExportPlaying.value = false
+  if (gifExportAnimTimer) { clearTimeout(gifExportAnimTimer); gifExportAnimTimer = null }
+}
+
+// 进入导出步骤自动播放动画预览，离开时停止
+watch(() => gif.step, (s) => {
+  if (s === 3) {
+    nextTick(() => {
+      if (gifExportFrames.value.length) {
+        gifExportPlaying.value = true
+        gifExportAnimFrame.value = 0
+        playGifExportAnimLoop()
+      } else {
+        drawGifExportAnimFrame()
+      }
+    })
+  } else {
+    stopGifExportAnim()
+  }
+})
+
 function onKeydown(e: KeyboardEvent) {
   // ESC 关闭全屏放大预览
   if (e.key === 'Escape' && fullscreenPreviewUrl.value) {
@@ -1230,7 +1328,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+onUnmounted(() => { window.removeEventListener('keydown', onKeydown); stopGifExportAnim() })
 </script>
 
 <template>
@@ -1465,7 +1563,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                   <div v-if="gif.step === 3" class="space-y-3">
 
-                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
+                    <div class="flex gap-3 flex-wrap items-start">
+
+                    <!-- 左侧：导出选项 -->
+                    <div class="flex-1 min-w-[300px] bg-af-bg border border-af-rule rounded-lg p-3.5">
 
                       <div class="panel-title">{{ t('exportOptions') }}</div>
 
@@ -1510,7 +1611,44 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                     </div>
 
-                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5"><div class="panel-title flex items-center justify-between"><span>{{ t('exportPreview') }}</span><div v-if="gif.export.preview && gif.export.format === 'sprite'" class="flex gap-2"><button class="btn-secondary btn-sm" @click="openFullscreenPreview(gif.export.preview)" title="放大预览">🔍 放大预览</button><!-- 去除空白功能已隐藏（按需恢复：删除下面 v-if="false" 即可） --><button v-if="false" class="btn-secondary btn-sm" @click="trimSpritePreview(gif.export.preview, gif.export)" title="去除空白">{{ t('trimFrames') }}</button></div></div><div class="preview-box min-h-[320px]"><video v-if="gif.export.preview && gif.export.format === 'video'" ref="gifExportPreviewVideo" :src="gif.export.preview" class="max-w-full max-h-full object-contain" controls autoplay loop muted></video><img v-else-if="gif.export.preview" :src="gif.export.preview" class="max-w-full max-h-full object-contain" /><span v-else class="text-af-muted text-sm">{{ t('exportPreviewHint') }}</span></div></div>
+                    <!-- 右侧：导出预览（动画 + 静态精灵图） -->
+                    <div class="w-96 shrink-0 self-start bg-af-bg border border-af-rule rounded-lg p-3.5">
+
+                      <div class="panel-title flex items-center justify-between">
+                        <span>{{ t('exportPreview') }}</span>
+                        <div v-if="gif.export.preview && gif.export.format === 'sprite'" class="flex gap-2">
+                          <button class="btn-secondary btn-sm" @click="openFullscreenPreview(gif.export.preview)" title="放大预览">🔍 放大预览</button>
+                          <!-- 去除空白功能已隐藏（按需恢复：删除下面 v-if="false" 即可） -->
+                          <button v-if="false" class="btn-secondary btn-sm" @click="trimSpritePreview(gif.export.preview, gif.export)" title="去除空白">{{ t('trimFrames') }}</button>
+                        </div>
+                      </div>
+
+                      <div class="preview-box min-h-[320px] flex flex-col gap-3">
+
+                        <video v-if="gif.export.preview && gif.export.format === 'video'" ref="gifExportPreviewVideo" :src="gif.export.preview" class="max-w-full max-h-full object-contain" controls autoplay loop muted></video>
+
+                        <!-- 序列帧格式：右侧动画预览 + 静态精灵图 -->
+                        <template v-else-if="(gif.export.format === 'sprite' || gif.export.format === 'gif' || gif.export.format === 'zip') && gif.frames.length">
+                          <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                              <span class="text-xs text-af-muted">{{ t('animPreview') }}</span>
+                              <button class="btn-secondary btn-sm" @click="toggleGifExportAnim">{{ gifExportPlaying ? '⏸ ' + t('pause') : '▶ ' + t('play') }}</button>
+                            </div>
+                            <div class="bg-af-bg rounded border border-af-rule overflow-hidden">
+                              <canvas ref="gifExportAnimCanvas" class="block w-full" style="aspect-ratio: 1 / 1; image-rendering: pixelated;"></canvas>
+                            </div>
+                          </div>
+                          <ZoomableImage v-if="gif.export.preview" :src="gif.export.preview" />
+                        </template>
+
+                        <ZoomableImage v-else-if="gif.export.preview" :src="gif.export.preview" />
+
+                        <span v-else class="text-af-muted text-sm">{{ t('exportPreviewHint') }}</span>
+
+                      </div>
+                    </div>
+
+                    </div>
 
                   </div>
 

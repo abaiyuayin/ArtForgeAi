@@ -7,14 +7,13 @@
 //      支持同步模式：拖动一帧裁剪框，当前角色所有帧同步更新
 //   4. 裁剪后预览对比（原图 vs 裁剪后）
 //   5. 导出（单角色 PNG / ZIP 打包）
-import { ref, reactive, inject, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { loadImage } from '../../../utils/export'
 import {
   urlToImageData,
   imageDataToDataURL,
   trimAndAlignFrames,
   detectSpriteGrid,
-  detectGapBoundaries,
   findMainBodyBox,
 } from '../../../utils/spriteBounds'
 import UploadZone from '../../components/UploadZone.vue'
@@ -48,6 +47,13 @@ interface CharacterSprite {
   // 切割精灵结果（自动识别帧网格 + 主体裁剪后的独立帧）
   cutFrames: { url: string; width: number; height: number }[]
   cutOpen: boolean         // 切割结果面板是否展开
+  // 帧边距（上下左右扩展像素，默认 0；基于 padBase 重建 char.frames）
+  padTop: number
+  padBottom: number
+  padLeft: number
+  padRight: number
+  // 未加边距时的帧基准（切分/去空白/裁剪后刷新，供 applyFramePadding 幂等重建）
+  padBase: { url: string; width: number; height: number }[]
 }
 
 const characters = ref<CharacterSprite[]>([])
@@ -87,6 +93,11 @@ async function handleFiles(files: FileList) {
         originalFrames: [],
         cutFrames: [],
         cutOpen: false,
+        padTop: 0,
+        padBottom: 0,
+        padLeft: 0,
+        padRight: 0,
+        padBase: [],
       }
       try {
         await sliceCharacter(char)
@@ -198,28 +209,10 @@ async function sliceImageToFrames(
     ? Math.max(1, Math.floor(img.naturalHeight / rows))
     : cellW
 
-  // 尝试用透明间隙检测实际帧边界（对行/列间距不均匀的雪碧图更准确）
-  let xs: number[] = []
-  let ys: number[] = []
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = img.naturalWidth
-    canvas.height = img.naturalHeight
-    const ctx = canvas.getContext('2d')!
-    ctx.drawImage(img, 0, 0)
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    const boundaries = detectGapBoundaries(imgData, cols2, rows)
-    if (boundaries.xs) xs = boundaries.xs
-    if (boundaries.ys) ys = boundaries.ys
-  } catch { /* 识别失败回退到均匀切分 */ }
-
-  // 回退：均匀网格
-  if (xs.length !== cols2 + 1) {
-    xs = Array.from({ length: cols2 + 1 }, (_, i) => Math.min(img.naturalWidth, i * cellW))
-  }
-  if (ys.length !== rows + 1) {
-    ys = Array.from({ length: rows + 1 }, (_, i) => Math.min(img.naturalHeight, i * cellH))
-  }
+  // 导入时只做均匀网格切分：不做透明间隙检测裁剪，也不去除空白
+  // 每帧保留原图对应格子的完整内容（连同透明边距），即"单纯导入"
+  const xs = Array.from({ length: cols2 + 1 }, (_, i) => Math.min(img.naturalWidth, i * cellW))
+  const ys = Array.from({ length: rows + 1 }, (_, i) => Math.min(img.naturalHeight, i * cellH))
 
   const frames: { url: string; width: number; height: number }[] = []
   for (let r = 0; r < rows; r++) {
@@ -255,6 +248,9 @@ async function sliceCharacter(char: CharacterSprite) {
     ? Math.max(1, Math.floor(char.rows))
     : cols
   char.originalFrames = char.frames.map(f => ({ ...f }))
+  // 重新切分后刷新边距基准并保留已设边距
+  char.padBase = []
+  await applyFramePadding(char)
 }
 
 // 修改某角色列数/行数后重新切分
@@ -270,6 +266,39 @@ async function onGridChange(char: CharacterSprite) {
   }
 }
 
+// 按上/下/左/右边距扩展每帧画布（基于 padBase 重建，幂等不叠加）
+// 例：右=10 → 每帧右侧加 10px；默认为 0 时恢复为 padBase（未加边距基准）
+async function applyFramePadding(char: CharacterSprite) {
+  const pl = Math.max(0, char.padLeft | 0)
+  const pr = Math.max(0, char.padRight | 0)
+  const pt = Math.max(0, char.padTop | 0)
+  const pb = Math.max(0, char.padBottom | 0)
+  // 首次或外部改动（切分/去空白/裁剪）后 padBase 已清空，以当前帧为基准
+  if (!char.padBase || !char.padBase.length) {
+    char.padBase = char.frames.map(f => ({ ...f }))
+  }
+  if (!pl && !pr && !pt && !pb) {
+    char.frames = char.padBase.map(f => ({ ...f }))
+    clearStitchedCache()
+    return
+  }
+  const out: { url: string; width: number; height: number }[] = []
+  for (const f of char.padBase) {
+    const img = await loadImage(f.url)
+    const w = f.width + pl + pr
+    const h = f.height + pt + pb
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')!
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(img, 0, 0, f.width, f.height, pl, pt, f.width, f.height)
+    out.push({ url: canvas.toDataURL('image/png'), width: w, height: h })
+  }
+  char.frames = out
+  clearStitchedCache()
+}
+
 // 删除角色
 function removeCharacter(id: number) {
   const idx = characters.value.findIndex(c => c.id === id)
@@ -277,7 +306,7 @@ function removeCharacter(id: number) {
 }
 
 // 去除某角色所有帧的透明边距（trim）
-// 只裁外圈连续透明边，所有帧统一 pad 到最大尺寸，按 bottom-center 对齐（脚底在同一基线）
+// 只裁外圈连续透明边，去空白后按脚底齐平对齐（各自尺寸，不缩放内容）
 async function trimCharacterFrames(char: CharacterSprite) {
   loading(true, t('processing'))
   try {
@@ -288,8 +317,9 @@ async function trimCharacterFrames(char: CharacterSprite) {
       const original = await urlToImageData(f.url)
       processedList.push(preprocessBackground(original))
     }
-    // 统一 trim + 底部中心对齐
-    const aligned = trimAndAlignFrames(processedList, { align: 'bottom-center' })
+    // 去透明边 + 脚底齐平（各自尺寸，不缩放内容）
+    // useMainBody=false：用简单 alpha>0 包围盒，保留半透明边缘（武器光效/渐变）不被误删
+    const aligned = trimAndAlignFrames(processedList, { align: 'bottom', useMainBody: false })
     for (let i = 0; i < aligned.length; i++) {
       char.frames[i] = {
         url: imageDataToDataURL(aligned[i].data),
@@ -297,8 +327,11 @@ async function trimCharacterFrames(char: CharacterSprite) {
         height: aligned[i].height,
       }
     }
+    // 去空白后刷新边距基准并保留已设边距
+    char.padBase = []
+    await applyFramePadding(char)
     clearStitchedCache()
-    toast(`${t('trimDone') || '已去除空白'} (${char.frames.length}帧，统一 ${aligned[0]?.width || 0}×${aligned[0]?.height || 0})`, 'success')
+    toast(`${t('trimDone') || '已去除空白'} (${char.frames.length}帧)`, 'success')
   } catch (e) {
     toast(t('trimFailed') || '去除空白失败', 'error')
   } finally {
@@ -325,8 +358,8 @@ async function trimAllCharacters() {
         const original = await urlToImageData(f.url)
         processedList.push(preprocessBackground(original))
       }
-      // 统一 trim + 底部中心对齐
-      const aligned = trimAndAlignFrames(processedList, { align: 'bottom-center' })
+      // 去透明边 + 脚底齐平（各自尺寸，不缩放内容，保留半透明边缘）
+      const aligned = trimAndAlignFrames(processedList, { align: 'bottom', useMainBody: false })
       for (let i = 0; i < aligned.length; i++) {
         char.frames[i] = {
           url: imageDataToDataURL(aligned[i].data),
@@ -334,6 +367,9 @@ async function trimAllCharacters() {
           height: aligned[i].height,
         }
       }
+      // 去空白后刷新边距基准并保留已设边距
+      char.padBase = []
+      await applyFramePadding(char)
     }
     clearStitchedCache()
     toast(`${t('trimDone') || '已去除空白'} (${totalFrames}帧)`, 'success')
@@ -557,6 +593,9 @@ async function applyFrameCrop(ci: number, char: CharacterSprite) {
       count++
     }
     if (count > 0) {
+      // 裁剪后刷新边距基准并保留已设边距
+      char.padBase = []
+      await applyFramePadding(char)
       clearStitchedCache()
       toast(`已裁剪 ${char.name} 的 ${count} 帧`, 'success')
     } else {
@@ -816,6 +855,94 @@ async function downloadAll() {
   }
 }
 
+// ============ 步骤3导出：右方动画预览窗口 ============
+// 播放当前选中角色裁剪后的帧序列（char.frames）
+const animCharIndex = ref(0)                       // 当前预览的角色索引
+const animCanvas = ref<HTMLCanvasElement | null>(null)
+const animPlaying = ref(false)
+const animFrame = ref(0)
+let animTimer: ReturnType<typeof setTimeout> | null = null
+
+function currentAnimFrames(): { url: string; width: number; height: number }[] {
+  const char = characters.value[animCharIndex.value]
+  return char ? char.frames : []
+}
+
+function drawAnimFrame() {
+  const c = animCanvas.value
+  if (!c) return
+  const frames = currentAnimFrames()
+  if (!frames.length) return
+  const ctx = c.getContext('2d')
+  if (!ctx) return
+  const rect = c.getBoundingClientRect()
+  const dpr = window.devicePixelRatio || 1
+  const w = Math.max(1, Math.floor(rect.width * dpr))
+  const h = Math.max(1, Math.floor(rect.height * dpr))
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.imageSmoothingEnabled = false
+  ctx.clearRect(0, 0, rect.width, rect.height)
+  const f = frames[animFrame.value % frames.length]
+  const img = new Image()
+  img.onload = () => {
+    const fw = f.width || 1, fh = f.height || 1
+    const scale = Math.min(rect.width / fw, rect.height / fh)
+    const dw = fw * scale, dh = fh * scale
+    ctx.drawImage(img, (rect.width - dw) / 2, (rect.height - dh) / 2, dw, dh)
+  }
+  img.src = f.url
+}
+
+function playAnimLoop() {
+  if (!animPlaying.value) return
+  const frames = currentAnimFrames()
+  if (!frames.length) { animPlaying.value = false; return }
+  drawAnimFrame()
+  animFrame.value = (animFrame.value + 1) % frames.length
+  animTimer = setTimeout(playAnimLoop, 1000 / 10)  // 10fps 播放
+}
+
+function toggleAnim() {
+  if (animPlaying.value) {
+    animPlaying.value = false
+    if (animTimer) { clearTimeout(animTimer); animTimer = null }
+  } else {
+    if (!currentAnimFrames().length) return
+    animPlaying.value = true
+    animFrame.value = 0
+    playAnimLoop()
+  }
+}
+
+function stopAnim() {
+  animPlaying.value = false
+  if (animTimer) { clearTimeout(animTimer); animTimer = null }
+}
+
+function onAnimCharChange() {
+  animFrame.value = 0
+  stopAnim()
+  nextTick(() => drawAnimFrame())
+}
+
+// 进入导出步骤自动播放；切走时停止
+watch(() => step.value, (s) => {
+  if (s === 3) {
+    nextTick(() => {
+      if (currentAnimFrames().length) {
+        animPlaying.value = true
+        animFrame.value = 0
+        playAnimLoop()
+      } else {
+        drawAnimFrame()
+      }
+    })
+  } else {
+    stopAnim()
+  }
+})
+
 // ============ 重组：把处理后的帧图拼回一张新精灵图 ============
 const recombinedOpen = ref(false)      // 重组预览是否打开
 const recombinedUrl = ref('')          // 重组后的精灵图 dataURL
@@ -971,6 +1098,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  stopAnim()
 })
 </script>
 
@@ -979,7 +1107,10 @@ onUnmounted(() => {
     <!-- 步骤指示器 -->
     <div class="flex items-center gap-2 mb-4 text-sm">
       <span v-for="(label, i) in ['上传切分', '裁剪预览', '导出']" :key="i"
-        class="px-3 py-1 rounded-full" :class="step >= i + 1 ? 'bg-af-accent text-black' : 'bg-af-surface text-af-muted'">
+        role="button" tabindex="0"
+        class="px-3 py-1 rounded-full cursor-pointer select-none transition-colors hover:opacity-80"
+        :class="step >= i + 1 ? 'bg-af-accent text-black' : 'bg-af-surface text-af-muted'"
+        @click="step = i + 1" @keydown.enter="step = i + 1">
         {{ i + 1 }}. {{ label }}
       </span>
     </div>
@@ -1065,6 +1196,16 @@ onUnmounted(() => {
           <button class="btn-secondary btn-sm" @click="cutCharacterToFrames(ci)" title="对原图自动识别帧网格（无视手动列数），切出每帧主体，在下方展示所有单帧">✂️ 切割精灵</button>
           <button class="btn-secondary btn-sm" @click="recombineCharacter(ci)" title="把处理后的帧图按网格拼回一张新精灵图">🔗 重组精灵图</button>
           <button class="btn-primary btn-sm ml-auto" @click="openComparePreview(ci)" title="全屏预览原图与裁剪后对比">🔍 预览对比</button>
+        </div>
+
+        <!-- 帧边距控制：上/下/左/右（px），默认 0；基于 originalFrames 重建每帧画布 -->
+        <div class="flex items-center gap-2 flex-wrap mb-2">
+          <span class="text-xs text-af-muted font-medium">帧边距(px)</span>
+          <label class="flex items-center gap-1 text-[11px] text-af-muted">上<input v-model.number="char.padTop" type="number" min="0" class="form-input w-14 px-1 py-0.5" @blur="applyFramePadding(char)" /></label>
+          <label class="flex items-center gap-1 text-[11px] text-af-muted">下<input v-model.number="char.padBottom" type="number" min="0" class="form-input w-14 px-1 py-0.5" @blur="applyFramePadding(char)" /></label>
+          <label class="flex items-center gap-1 text-[11px] text-af-muted">左<input v-model.number="char.padLeft" type="number" min="0" class="form-input w-14 px-1 py-0.5" @blur="applyFramePadding(char)" /></label>
+          <label class="flex items-center gap-1 text-[11px] text-af-muted">右<input v-model.number="char.padRight" type="number" min="0" class="form-input w-14 px-1 py-0.5" @blur="applyFramePadding(char)" /></label>
+          <button class="btn-secondary btn-xs" @click="applyFramePadding(char)">应用</button>
         </div>
 
         <!-- 帧网格（裁剪模式开启时叠加裁剪框） -->
@@ -1237,40 +1378,63 @@ onUnmounted(() => {
         <button class="btn-secondary btn-sm" @click="step = 2">返回预览</button>
       </div>
 
-      <!-- 原图 vs 处理后拼接 对比展示 -->
-      <div v-if="characters.length" class="space-y-3">
-        <div v-for="(char, ci3) in characters" :key="char.id" class="p-3 bg-af-bg rounded border border-af-rule">
-          <div class="flex items-center gap-3 mb-2">
-            <div class="flex-1">
-              <div class="text-sm font-medium text-af-ink">{{ char.name }}</div>
-              <div class="text-xs text-af-muted">{{ char.cols }}列 × {{ char.rows }}行 · 共 {{ char.frames.length }}帧</div>
+      <div class="flex gap-4 items-start">
+        <!-- 左：导出选项与对比 -->
+        <div class="flex-1 min-w-[300px] space-y-4">
+          <!-- 原图 vs 处理后拼接 对比展示 -->
+          <div v-if="characters.length" class="space-y-3">
+            <div v-for="(char, ci3) in characters" :key="char.id" class="p-3 bg-af-bg rounded border border-af-rule">
+              <div class="flex items-center gap-3 mb-2">
+                <div class="flex-1">
+                  <div class="text-sm font-medium text-af-ink">{{ char.name }}</div>
+                  <div class="text-xs text-af-muted">{{ char.cols }}列 × {{ char.rows }}行 · 共 {{ char.frames.length }}帧</div>
+                </div>
+                <button class="btn-primary btn-sm" @click="openStep2Preview(ci3)" title="全屏左右对比">🔍 全屏对比</button>
+              </div>
+              <!-- 左右对比 -->
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <div class="text-xs text-af-muted mb-1.5 text-center">原始精灵图</div>
+                  <div class="flex justify-center bg-af-surface rounded border border-af-rule p-2">
+                    <img :src="char.url" class="max-w-full max-h-48 object-contain" style="image-rendering: pixelated;" />
+                  </div>
+                </div>
+                <div>
+                  <div class="text-xs text-af-accent mb-1.5 text-center">处理后拼接</div>
+                  <div class="flex justify-center bg-af-surface rounded border border-af-accent/40 p-2">
+                    <img :src="getStitchedUrl(char)" class="max-w-full max-h-48 object-contain" style="image-rendering: pixelated;" />
+                  </div>
+                </div>
+              </div>
             </div>
-            <button class="btn-primary btn-sm" @click="openStep2Preview(ci3)" title="全屏左右对比">🔍 全屏对比</button>
           </div>
-          <!-- 左右对比 -->
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <div class="text-xs text-af-muted mb-1.5 text-center">原始精灵图</div>
-              <div class="flex justify-center bg-af-surface rounded border border-af-rule p-2">
-                <img :src="char.url" class="max-w-full max-h-48 object-contain" style="image-rendering: pixelated;" />
-              </div>
-            </div>
-            <div>
-              <div class="text-xs text-af-accent mb-1.5 text-center">处理后拼接</div>
-              <div class="flex justify-center bg-af-surface rounded border border-af-accent/40 p-2">
-                <img :src="getStitchedUrl(char)" class="max-w-full max-h-48 object-contain" style="image-rendering: pixelated;" />
-              </div>
-            </div>
+
+          <div class="text-xs text-af-muted">导出裁剪后的精灵图（按原列数重新合成为单张 PNG）</div>
+          <div class="flex gap-2 flex-wrap">
+            <button v-for="char in characters" :key="char.id" class="btn-secondary btn-sm" @click="downloadCharacter(char)">
+              {{ char.name }} PNG
+            </button>
+            <button class="btn-primary" @click="downloadAll">{{ t('normalizerDownloadAll') }}</button>
           </div>
         </div>
-      </div>
 
-      <div class="text-xs text-af-muted">导出裁剪后的精灵图（按原列数重新合成为单张 PNG）</div>
-      <div class="flex gap-2 flex-wrap">
-        <button v-for="char in characters" :key="char.id" class="btn-secondary btn-sm" @click="downloadCharacter(char)">
-          {{ char.name }} PNG
-        </button>
-        <button class="btn-primary" @click="downloadAll">{{ t('normalizerDownloadAll') }}</button>
+        <!-- 右：动画预览窗口 -->
+        <div class="w-96 shrink-0 self-start bg-af-bg border border-af-rule rounded-lg p-3 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-medium text-af-ink">{{ t('animPreview') }}</span>
+            <button class="btn-secondary btn-sm" @click="toggleAnim">{{ animPlaying ? '⏸ ' + t('pause') : '▶ ' + t('play') }}</button>
+          </div>
+          <div v-if="characters.length > 1" class="flex items-center gap-2">
+            <span class="text-xs text-af-muted shrink-0">角色</span>
+            <select v-model.number="animCharIndex" @change="onAnimCharChange" class="flex-1 bg-af-surface border border-af-rule rounded px-2 py-1 text-sm text-af-ink">
+              <option v-for="(char, i) in characters" :key="char.id" :value="i">{{ char.name }}</option>
+            </select>
+          </div>
+          <div class="bg-af-surface rounded border border-af-rule p-2 flex items-center justify-center" style="aspect-ratio: 1 / 1;">
+            <canvas ref="animCanvas" class="block w-full h-full" style="image-rendering: pixelated;"></canvas>
+          </div>
+          <div v-if="!currentAnimFrames().length" class="text-xs text-af-muted text-center">暂无帧可预览</div>
+        </div>
       </div>
     </section>
   </div>

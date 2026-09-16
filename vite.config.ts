@@ -47,14 +47,15 @@ export default defineConfig({
   plugins: [fixHtmlEmitPlugin(), vue()],
   root: realRoot,
   base: '/ArtForgeAi/',
-  // 固定开发服务器端口为 4178，避免每次启动端口漂移
+  // 固定开发服务器端口为 5180，避免每次启动端口漂移
+  // 注意：4178 落在 Windows 保留区间 4087-4186（netsh 可见），绑定会 EACCES，故避开
   server: {
-    port: 4178,
+    port: 5180,
     strictPort: true, // 端口被占用时直接报错，不自动切换
     host: '0.0.0.0', // 允许局域网 IP 访问
   },
   preview: {
-    port: 4178,
+    port: 5180,
     strictPort: true,
     host: '0.0.0.0',
   },

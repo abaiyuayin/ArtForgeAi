@@ -145,8 +145,8 @@
 
           </SidebarGroup>
 
-          <!-- 精灵图处理 / 角色统一 入口已隐藏（按需恢复：删除下面 v-if="false" 即可） -->
-          <SidebarGroup v-if="false" v-model:open="groups.normalizer" :title="t('spriteNormalizer')" :collapsed="sidebarCollapsed">
+          <!-- 精灵图处理 / 角色统一 入口 -->
+          <SidebarGroup v-model:open="groups.normalizer" :title="t('spriteNormalizer')" :collapsed="sidebarCollapsed">
 
             <!-- 去除空白模块已隐藏（功能合并到角色统一页） -->
             <!-- <SidebarItem :label="t('spriteTrimPage')" :active="currentScreen === 'sprite-trim'" @click="navigate('sprite-trim')" /> -->
@@ -177,7 +177,7 @@
 
         <div class="border-t border-af-rule px-2.5 py-2 flex items-center justify-between">
 
-          <span v-if="!sidebarCollapsed" class="text-[11px] text-af-muted px-2.5">v0.7</span>
+          <span v-if="!sidebarCollapsed" class="text-[11px] text-af-muted px-2.5">v0.8.1</span>
 
           <button class="p-1 rounded text-af-muted hover:text-af-ink hover:bg-af-surface-hover transition-colors group ml-auto" @click="sidebarCollapsed = !sidebarCollapsed">
 
@@ -1280,6 +1280,8 @@ const langDict: Record<string, Record<string, string>> = {
 
   reuploadVideo: { zh: '重新上传视频', en: 'Reupload Video', ja: '動画を再アップロード', ko: '비디오 재업로드' }, // 重新上传视频按钮翻译
 
+  videoPreview: { zh: '视频预览', en: 'Video Preview', ja: '動画プレビュー', ko: '비디오 미리보기' }, // 视频预览标题（合并裁剪预览与裁剪视频预览后的统一面板）
+
   cropVideoPreview: { zh: '裁剪视频预览', en: 'Crop Video Preview', ja: 'クロップ動画プレビュー', ko: '자르기 비디오 미리보기' }, // 裁剪视频预览标题翻译
 
   cropVideoPreviewHelp: { zh: '实时预览裁剪区域与选取时间范围内的视频效果', en: 'Live preview cropped video within selected time range', ja: '選択範囲内のクロップ動画をリアルタイムプレビュー', ko: '선택한 시간 범위 내에서 자른 비디오 미리보기' }, // 裁剪视频预览帮助翻译
@@ -1436,6 +1438,8 @@ const langDict: Record<string, Record<string, string>> = {
   generatePreview: { zh: '生成预览', en: 'Generate Preview', ja: 'プレビュー生成', ko: '미리보기 생성' },
 
   exportPreview: { zh: '导出预览', en: 'Export Preview', ja: 'エクスポートプレビュー', ko: '내보내기 미리보기' },
+
+  animPreview: { zh: '动画预览', en: 'Animation Preview', ja: 'アニメーション', ko: '애니메이션' },
 
   exportPreviewHint: { zh: '点击"生成预览"后显示结果', en: 'Click "Generate Preview" to see result', ja: '「プレビュー生成」をクリック', ko: '"미리보기 생성" 클릭' },
 

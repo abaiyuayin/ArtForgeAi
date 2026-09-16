@@ -131,6 +131,39 @@ describe('spriteBounds: trimAndAlignFrames', () => {
     const centerY = findVerticalCenterY(aligned[0].data)
     expect(centerY).toBe(Math.round((h - 1) / 2))
   })
+
+  // bottom 模式：脚底齐平（同 bottom-center 的 y），但宽度保留每帧自然宽度（不统一到 maxW）
+  it('bottom 模式脚底齐平且保留各自宽度', () => {
+    const frameA = makeImageData(10, 10, (x, y) => {
+      return x >= 2 && x <= 7 && y >= 8 && y <= 9 ? [255, 0, 0, 255] : [0, 0, 0, 0]
+    })
+    const frameB = makeImageData(10, 10, (x, y) => {
+      return x >= 4 && x <= 5 && y >= 6 && y <= 7 ? [0, 255, 0, 255] : [0, 0, 0, 0]
+    })
+    const aligned = trimAndAlignFrames([frameA, frameB], { align: 'bottom' })
+    // 宽度各自保留自然宽度，不应被统一到最大宽度
+    expect(aligned[0].width).toBe(6)
+    expect(aligned[1].width).toBe(2)
+    // 高度统一为 maxH，脚底齐平
+    expect(aligned[0].height).toBe(aligned[1].height)
+    const h = aligned[0].height
+    expect(findBottommostOpaqueY(aligned[0].data)).toBe(h - 1)
+    expect(findBottommostOpaqueY(aligned[1].data)).toBe(h - 1)
+  })
+
+  // useMainBody=false：保留半透明/稀疏内容（如武器光效帧），不做主体识别裁切
+  it('useMainBody=false 保留半透明稀疏像素不被误删', () => {
+    // 模拟武器光效帧：大部分是半透明像素（alpha=10~50），只有少量实心
+    const glowFrame = makeImageData(20, 20, (x, y) => {
+      if (x >= 8 && x <= 11 && y >= 15 && y <= 18) return [255, 200, 0, 255] // 实心主体
+      if (x >= 2 && x <= 17 && y >= 14 && y <= 19) return [255, 255, 100, 30] // 半透明光效
+      return [0, 0, 0, 0]
+    })
+    const aligned = trimAndAlignFrames([glowFrame], { align: 'bottom', useMainBody: false })
+    // 宽度应包含半透明光效区域（2~17 = 16px），不会被腐蚀成窄条
+    expect(aligned[0].width).toBeGreaterThanOrEqual(12) // 至少保留大部分光效宽度
+    expect(aligned[0].height).toBeGreaterThanOrEqual(5)   // 高度也合理
+  })
 })
 
   // 辅助：找到最下方不透明像素的 y 坐标

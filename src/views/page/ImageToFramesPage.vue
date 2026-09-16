@@ -12,6 +12,7 @@ import UploadZone from '../components/UploadZone.vue'
 import HelpBtn from '../components/HelpBtn.vue'
 import FrameEditor from '../components/FrameEditor.vue'
 import SpriteEditorModal from '../components/SpriteEditorModal.vue'
+import ZoomableImage from '../components/ZoomableImage.vue'
 
 const t = inject<(key: string) => string>('t', (key) => key)
 const emit = defineEmits<{
@@ -140,7 +141,7 @@ async function loadSpriteImages(files: FileList | null) {
   for (const f of Array.from(files)) {
     sprite.images.push({ url: await fileToDataUrl(f), file: f })
   }
-  nextTick(drawSpritePreview)
+  nextTick(() => { drawSpritePreview(); if (!sprite.playing && sprite.images.length) toggleSpritePreview() })
   updateSpriteCompressionSize()
 }
 
@@ -148,7 +149,7 @@ async function loadSpriteImages(files: FileList | null) {
 function importSpriteFromLibrary() {
   openAssetPicker('image', (asset) => {
     sprite.images.push({ url: asset.dataUrl, file: null })
-    nextTick(drawSpritePreview)
+    nextTick(() => { drawSpritePreview(); if (!sprite.playing && sprite.images.length) toggleSpritePreview() })
     updateSpriteCompressionSize()
     setStatus(t('assetImported'));
   }, true)
@@ -641,6 +642,74 @@ function toggleFramePreview() {
   }
 }
 
+// 导出预览动画（右方）：播放选中的帧序列，直观查看动画效果
+const exportAnimCanvas = ref<HTMLCanvasElement | null>(null)
+const exportPlaying = ref(false)
+const exportAnimFrame = ref(0)
+let exportAnimTimer: ReturnType<typeof setTimeout> | null = null
+
+function drawExportAnimFrame() {
+  const c = exportAnimCanvas.value
+  if (!c) return
+  const frames = previewFrames.value
+  if (!frames.length) return
+  const { ctx, rect } = setupSpriteCanvasSize(c)
+  ctx.fillStyle = '#0e0e14'
+  ctx.fillRect(0, 0, rect.width, rect.height)
+  const url = frames[exportAnimFrame.value % frames.length].url
+  const img = new Image()
+  img.onload = () => {
+    const scale = Math.min(rect.width / img.width, rect.height / img.height)
+    const w = img.width * scale, h = img.height * scale
+    ctx.drawImage(img, (rect.width - w) / 2, (rect.height - h) / 2, w, h)
+  }
+  img.src = url
+}
+
+function playExportAnimLoop() {
+  if (!exportPlaying.value || spriteSheet.step !== 3) { exportPlaying.value = false; return }
+  const frames = previewFrames.value
+  if (!frames.length) { exportPlaying.value = false; return }
+  drawExportAnimFrame()
+  exportAnimFrame.value = (exportAnimFrame.value + 1) % frames.length
+  const fps = spriteSheet.export.format === 'gif'
+    ? Math.max(1, Math.round(1000 / Math.max(20, spriteSheet.export.delay)))
+    : (spriteSheet.previewFps || 10)
+  exportAnimTimer = setTimeout(playExportAnimLoop, 1000 / fps)
+}
+
+function toggleExportAnim() {
+  if (exportPlaying.value) {
+    exportPlaying.value = false
+    if (exportAnimTimer) { clearTimeout(exportAnimTimer); exportAnimTimer = null }
+  } else {
+    if (!previewFrames.value.length) return
+    exportPlaying.value = true
+    exportAnimFrame.value = 0
+    playExportAnimLoop()
+  }
+}
+
+function stopExportAnim() {
+  exportPlaying.value = false
+  if (exportAnimTimer) { clearTimeout(exportAnimTimer); exportAnimTimer = null }
+}
+
+// 进入导出步骤（步骤3）自动播放动画预览，离开步骤时停止
+watch(() => spriteSheet.step, (s) => {
+  if (s === 3) {
+    nextTick(() => {
+      if (previewFrames.value.length) {
+        exportPlaying.value = true
+        exportAnimFrame.value = 0
+        playExportAnimLoop()
+      }
+    })
+  } else {
+    stopExportAnim()
+  }
+})
+
 // 全选 / 取消全选 / 隔帧选取
 function selectAllFrames() { spriteSheet.frames.forEach(f => f.selected = true) }
 function deselectAllFrames() { spriteSheet.frames.forEach(f => f.selected = false) }
@@ -1034,7 +1103,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+onUnmounted(() => { window.removeEventListener('keydown', onKeydown); stopExportAnim() })
 </script>
 
 <template>
@@ -1171,7 +1240,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     </div>
     <div class="preview-box min-h-[320px]">
       <video v-if="sprite.exportFormat === 'video' && sprite.exportPreview" :src="sprite.exportPreview" controls class="max-w-full max-h-[60vh] mx-auto"></video>
-      <img v-else-if="sprite.exportPreview && sprite.exportFormat !== 'zip'" :src="sprite.exportPreview" class="max-w-full max-h-[60vh] mx-auto">
+      <ZoomableImage v-else-if="sprite.exportPreview && sprite.exportFormat !== 'zip'" :src="sprite.exportPreview" />
       <div v-else class="text-center text-af-muted py-12">{{ t('clickGeneratePreview') }}</div>
     </div>
   </div>
@@ -1277,8 +1346,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
   <!-- 步骤 3：导出处理结果 -->
   <div v-if="spriteSheet.step === 3" class="space-y-3">
-    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
-      <div class="panel-title"><span>{{ t('exportOptions') }}</span><HelpBtn :text="t('exportHelp')" /></div>
+    <div class="flex gap-3 flex-wrap items-start">
+      <!-- 左侧：导出选项 -->
+      <div class="flex-1 min-w-[300px] bg-af-bg border border-af-rule rounded-lg p-3.5">
+        <div class="panel-title"><span>{{ t('exportOptions') }}</span><HelpBtn :text="t('exportHelp')" /></div>
 
       <div class="form-row">
         <div class="form-group"><label class="form-label">{{ t('exportFormat') }}</label>
@@ -1398,11 +1469,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         </template>
         <button v-else-if="spriteSheet.export.preview" class="btn-secondary" @click="downloadExportAll">{{ t('download') }}</button>
       </div>
-    </div>
+      </div>
 
-    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
-      <div class="panel-title flex items-center justify-between">
-        <span>{{ t('exportPreview') }}</span>
+      <!-- 右侧：导出精灵图预览 -->
+      <div class="w-96 shrink-0 self-start">
+      <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
+        <div class="panel-title flex items-center justify-between">
+          <span>{{ t('exportPreview') }}</span>
         <!-- 裁剪模式预览操作按钮：仅当存在图片预览时显示 -->
         <div v-if="spriteSheet.export.preview && spriteSheet.export.format !== 'zip' && spriteSheet.export.format !== 'video'" class="flex gap-2">
           <button class="btn-secondary btn-sm" @click="openFullscreenPreview(spriteSheet.export.preview)" title="放大预览">🔍 放大预览</button>
@@ -1410,11 +1483,31 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
           <button v-if="false" class="btn-secondary btn-sm" @click="trimSpritePreview(spriteSheet.export.preview, spriteSheet.export)" title="去除空白">{{ t('trimFrames') }}</button>
         </div>
       </div>
-      <div class="preview-box min-h-[320px]">
+      <div class="preview-box min-h-[320px] flex flex-col gap-3">
+        <!-- 视频格式：原生播放 -->
         <video v-if="spriteSheet.export.format === 'video' && spriteSheet.export.preview" ref="exportPreviewVideo" :src="spriteSheet.export.preview" controls class="max-w-full max-h-[60vh] mx-auto"></video>
-        <img v-else-if="spriteSheet.export.preview && spriteSheet.export.format !== 'zip'" :src="spriteSheet.export.preview" class="max-w-full max-h-[60vh] mx-auto">
+
+        <!-- 序列帧（精灵图 / GIF）：右方动画预览 + 静态精灵图 -->
+        <template v-else-if="(spriteSheet.export.format === 'sprite' || spriteSheet.export.format === 'gif') && spriteSheet.frames.length">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs text-af-muted">{{ t('animPreview') }}</span>
+              <button class="btn-secondary btn-sm" @click="toggleExportAnim">{{ exportPlaying ? '⏸ ' + t('pause') : '▶ ' + t('play') }}</button>
+            </div>
+            <div class="bg-af-bg rounded border border-af-rule overflow-hidden">
+              <canvas ref="exportAnimCanvas" class="block w-full" style="aspect-ratio: 1 / 1; image-rendering: pixelated;"></canvas>
+            </div>
+          </div>
+          <ZoomableImage v-if="spriteSheet.export.preview" :src="spriteSheet.export.preview" />
+        </template>
+
+        <!-- 静态精灵图预览（其他格式） -->
+        <ZoomableImage v-else-if="spriteSheet.export.preview && spriteSheet.export.format !== 'zip'" :src="spriteSheet.export.preview" />
+
         <div v-else class="text-center text-af-muted py-12">{{ t('clickGeneratePreview') }}</div>
       </div>
+      </div>
+    </div>
     </div>
   </div>
 

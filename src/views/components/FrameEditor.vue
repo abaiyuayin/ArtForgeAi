@@ -1384,7 +1384,7 @@ function updateFrameEditorPreview() {
 
 // 打开帧编辑器
 // 烘焙模式：基底用 url（已处理图），第二次打开在第一次结果上操作
-// 不恢复 mattingParams（效果已烘焙到 url），避免重复抠图
+// 抠图参数回显到参数面板（供基于上次结果继续抠），但不自动重新应用
 function openFrameEditor(i: number) {
   // 打开前清理可能残留的 window 级监听与拖拽状态（Bug 修复：防止上次关闭遗留的监听干扰本次交互）
   cleanupFrameEditorInputs()
@@ -1407,8 +1407,24 @@ function openFrameEditor(i: number) {
   frameEditorOriginalUrl.value = currentFrame?.originalUrl || currentFrame?.url || ''
   frameEditorImage.value = currentFrame?.url || ''
 
-  // 不恢复 mattingParams：效果已烘焙到 url，重新应用会导致重复抠图
-  // 用户如需重新抠图，点"还原"恢复原图
+  // 恢复上次保存的抠图参数（仅回显到参数面板，不自动重新应用）
+  // 基底仍是上面的 url（上次抠图结果），用户改动参数时才在其上继续抠
+  const savedParams = currentFrame?.mattingParams
+  if (savedParams) {
+    const restored = { ...savedParams }
+    // OpenCV 流程保存时 mode 被写成 'opencv'，其效果已烘焙进 url；
+    // 若照原样恢复，渲染会走 opencv 分支（直接复制基底、不跑抠图算法），导致调参无反应
+    if (restored.mode === 'opencv') restored.mode = 'flood'
+    Object.assign(frameEditorParams, restored)
+    // 上一行已把 opencv 归并为 flood，故此处只需排除 watermark
+    if (restored.mode && restored.mode !== 'watermark') {
+      lastMattingMode.value = restored.mode as MattingMode
+    }
+    // 恢复参数会触发 watch 把 hasMatting 置 true，这里压回 false：
+    // 保持"效果已烘焙"语义，避免打开即用同样参数重复抠一遍而误伤主体
+    hasMatting.value = false
+  }
+
   // 只恢复水印擦除区域（手动擦除是叠加操作，不冲突）
   if (currentFrame?.erasedRegions && currentFrame.erasedRegions.length > 0) {
     frameEditorErasedRegions.value = currentFrame.erasedRegions.map(r => ({ ...r }))
@@ -1507,7 +1523,8 @@ function saveFrameEditor() {
   updated[frameEditorIndex.value] = {
     ...updated[frameEditorIndex.value],
     url,
-    mattingParams: buildEffectiveMattingParams(),
+    // 未改动参数时 buildEffectiveMattingParams 返回 null，用已保存参数兜底，避免历史参数丢失
+    mattingParams: buildEffectiveMattingParams() || updated[frameEditorIndex.value].mattingParams,
     erasedRegions: frameEditorErasedRegions.value.map(r => ({ ...r })),
   }
   emit('update:modelValue', updated)

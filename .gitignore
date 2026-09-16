@@ -37,5 +37,8 @@ verify-gif-decode.mts
 # AI agent 工作规范（不进项目仓库）
 AGENTS.md
 
+# AI agent 本地记忆（不进项目仓库）
+.workbuddy/
+
 # 竞赛文档（不进项目仓库）
 TRAE创造力大赛.md

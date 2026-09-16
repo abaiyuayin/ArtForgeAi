@@ -1062,7 +1062,7 @@ function downloadOne(item: AudioItem) {
     toast('请先处理该音频', 'warning')
     return
   }
-  const filename = `${item.name}_processed.${outputFormat.value}`
+  const filename = `${item.name}.${outputFormat.value}`
   saveAs(item.processedBlob, filename)
   toast(`已下载：${filename}`, 'success')
 }
@@ -1078,7 +1078,7 @@ async function downloadAllZip() {
   // 只有一个结果时直接下载，免去解压步骤
   if (processed.length === 1) {
     const item = processed[0]
-    const filename = `${item.name}_processed.${outputFormat.value}`
+    const filename = `${item.name}.${outputFormat.value}`
     saveAs(item.processedBlob!, filename)
     toast(`已下载：${filename}`, 'success')
     return
@@ -1092,13 +1092,13 @@ async function downloadAllZip() {
 
     // 将每个音频加入 ZIP
     for (const item of processed) {
-      const filename = `${item.name}_processed.${outputFormat.value}`
+      const filename = `${item.name}.${outputFormat.value}`
       zip.file(filename, item.processedBlob!)
     }
 
     // 生成 ZIP 并下载
     const blob = await zip.generateAsync({ type: 'blob' })
-    saveAs(blob, `audio_processed_${Date.now()}.zip`)
+    saveAs(blob, `audio_${Date.now()}.zip`)
     toast(`已打包下载 ${processed.length} 个音频`, 'success')
   } catch (e) {
     toast('打包失败：' + (e as Error).message, 'error')

@@ -12,6 +12,7 @@ import HelpBtn from '../components/HelpBtn.vue'
 
 import FrameEditor from '../components/FrameEditor.vue'
 import SpriteEditorModal from '../components/SpriteEditorModal.vue'
+import ZoomableImage from '../components/ZoomableImage.vue'
 
 const t = inject<(key: string) => string>('t', (key) => key)
 const videoStepLabels = computed(() => [t('videoStep1'), t('videoStep2'), t('videoStep3')])
@@ -57,9 +58,7 @@ const videoFileInput = ref<HTMLInputElement | null>(null) // 隐藏的视频文�
 
 const videoCropContainer = ref<HTMLDivElement | null>(null)
 
-const cropPreviewCanvas = ref<HTMLCanvasElement | null>(null)
-
-const videoPreviewCanvas = ref<HTMLCanvasElement | null>(null) // 裁剪后视频实时预览画布引用
+const videoPreviewCanvas = ref<HTMLCanvasElement | null>(null) // 裁剪后视频实时预览画布引用（同时作为右侧视频预览面板的画布）
 
 const videoCropPreviewPlaying = ref(false) // 裁剪视频实时预览是否正在播放
 
@@ -186,6 +185,11 @@ function onVideoData() {
 
   const v = sourceVideo.value; if (!v) return
 
+  // 上传/换源后自动循环播放源视频；浏览器自动播放策略要求静音，模板已加 muted
+  v.muted = true
+  v.loop = true
+  v.play().catch(() => { /* 自动播放被拒时保持首帧静置，不影响后续手动播放 */ })
+
   if (v.videoWidth && v.videoHeight && (!video.width || !video.height)) {
 
     setVideoMeta(v)
@@ -266,7 +270,8 @@ function setVideoMeta(v: HTMLVideoElement) {
 
   video.showCrop = true
 
-  nextTick(() => { updateCropMetrics(); updateCropPreview(); drawVideoCropFrame() })
+  // 打开视频后自动循环播放裁剪后的视频预览
+  nextTick(() => { updateCropMetrics(); drawVideoCropFrame(); startCropVideoPreview() })
 
 }
 
@@ -348,7 +353,7 @@ function startCropResize(_e: MouseEvent, dir: string) {
 
   }
 
-  const onUp = () => { cropResizing = false; updateCropPreview(); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+  const onUp = () => { cropResizing = false; drawVideoCropFrame(); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
 
   window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp)
 
@@ -362,35 +367,7 @@ function updateCropFromInputs() {
 
   video.crop = clampCrop(video.crop, video.width, video.height)
 
-  updateCropPreview()
-
-}
-
-
-
-function updateCropPreview() {
-
-  const v = sourceVideo.value; if (!v) return
-
-  const c = cropPreviewCanvas.value; if (!c) return
-
-  const ctx = c.getContext('2d')!
-
-  c.width = video.outW || video.crop.w
-
-  c.height = video.outH || video.crop.h
-
-  ctx.fillStyle = '#14141c'
-
-  ctx.fillRect(0, 0, c.width, c.height)
-
-  try {
-
-    const fit = fitCropToOutput(video.crop.w, video.crop.h, c.width, c.height)
-
-    ctx.drawImage(v, video.crop.x, video.crop.y, video.crop.w, video.crop.h, fit.x, fit.y, fit.w, fit.h)
-
-  } catch { /* canvas tainted or video not ready */ }
+  drawVideoCropFrame()
 
 }
 
@@ -432,19 +409,7 @@ function closeVideo() {
 
 
 
-// 切换裁剪视频实时预览的播放/暂停状态
-
-function toggleCropVideoPreview() {
-
-  if (videoCropPreviewPlaying.value) stopCropVideoPreview() // 正在播放则停止
-
-  else startCropVideoPreview() // 未播放则开始
-
-}
-
-
-
-// 开始裁剪视频实时预览
+// 开始视频预览（打开视频后自动调用，循环播放裁剪后的画面）
 
 function startCropVideoPreview() {
 
@@ -1463,6 +1428,93 @@ async function trimSpritePreview(previewUrl: string, target: { preview: string; 
   }
 }
 
+// ============ 导出动画预览（步骤 3 右侧）：直观查看帧序列动效 ============
+const videoExportAnimCanvas = ref<HTMLCanvasElement | null>(null)
+const videoExportPlaying = ref(false)
+const videoExportAnimFrame = ref(0)
+let videoExportAnimTimer: ReturnType<typeof setTimeout> | null = null
+
+// 播放序列：优先播放选中帧，无选中则播放全部
+const videoExportFrames = computed(() => {
+  const selected = video.frames.filter(f => f.selected)
+  return selected.length ? selected : video.frames
+})
+
+// 按 DPR 适配画布尺寸，返回已缩放的 2D 上下文
+function setupVideoExportCanvas(c: HTMLCanvasElement) {
+  const rect = c.getBoundingClientRect()
+  const dpr = window.devicePixelRatio || 1
+  c.width = Math.max(1, Math.floor(rect.width * dpr))
+  c.height = Math.max(1, Math.floor(rect.height * dpr))
+  const ctx = c.getContext('2d')!
+  ctx.scale(dpr, dpr)
+  return { ctx, rect }
+}
+
+function drawVideoExportAnimFrame() {
+  const c = videoExportAnimCanvas.value
+  if (!c) return
+  const frames = videoExportFrames.value
+  if (!frames.length) return
+  const { ctx, rect } = setupVideoExportCanvas(c)
+  ctx.fillStyle = '#0e0e14'
+  ctx.fillRect(0, 0, rect.width, rect.height)
+  const url = frames[videoExportAnimFrame.value % frames.length].url
+  const img = new Image()
+  img.onload = () => {
+    const scale = Math.min(rect.width / img.width, rect.height / img.height)
+    const w = img.width * scale, h = img.height * scale
+    ctx.drawImage(img, (rect.width - w) / 2, (rect.height - h) / 2, w, h)
+  }
+  img.src = url
+}
+
+function playVideoExportAnimLoop() {
+  if (!videoExportPlaying.value || video.step !== 3) { videoExportPlaying.value = false; return }
+  const frames = videoExportFrames.value
+  if (!frames.length) { videoExportPlaying.value = false; return }
+  drawVideoExportAnimFrame()
+  videoExportAnimFrame.value = (videoExportAnimFrame.value + 1) % frames.length
+  // GIF 格式按导出的帧延时播放，其余格式沿用帧列表预览速度
+  const fps = video.export.format === 'gif'
+    ? Math.max(1, Math.round(1000 / Math.max(20, video.export.delay)))
+    : (video.previewFps || 10)
+  videoExportAnimTimer = setTimeout(playVideoExportAnimLoop, 1000 / fps)
+}
+
+function toggleVideoExportAnim() {
+  if (videoExportPlaying.value) {
+    stopVideoExportAnim()
+  } else {
+    if (!videoExportFrames.value.length) return
+    videoExportPlaying.value = true
+    videoExportAnimFrame.value = 0
+    playVideoExportAnimLoop()
+  }
+}
+
+function stopVideoExportAnim() {
+  videoExportPlaying.value = false
+  if (videoExportAnimTimer) { clearTimeout(videoExportAnimTimer); videoExportAnimTimer = null }
+}
+
+// 进入导出步骤自动播放动画预览，离开时停止
+watch(() => video.step, (s) => {
+  if (s === 3) {
+    nextTick(() => {
+      if (videoExportFrames.value.length) {
+        videoExportPlaying.value = true
+        videoExportAnimFrame.value = 0
+        playVideoExportAnimLoop()
+      } else {
+        drawVideoExportAnimFrame()
+      }
+    })
+  } else {
+    stopVideoExportAnim()
+  }
+})
+
 // 全局键盘事件处理（仅当步骤为 2 即帧列表可见时生效）
 function onKeydown(e: KeyboardEvent) {
   // ESC 关闭全屏放大预览
@@ -1481,7 +1533,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+onUnmounted(() => { window.removeEventListener('keydown', onKeydown); stopVideoExportAnim() })
 </script>
 
 <template>
@@ -1510,7 +1562,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                           <div class="bg-black rounded-lg overflow-hidden flex items-center justify-center h-[360px] relative" ref="videoCropContainer">
 
-                            <video v-if="!video.error" ref="sourceVideo" :src="video.url" class="max-w-full max-h-full object-contain block" preload="auto" :crossorigin="video.url.startsWith('blob:') ? undefined : 'anonymous'" @loadedmetadata="onVideoMeta" @loadeddata="onVideoData" @error="onVideoError"></video>
+                            <video v-if="!video.error" ref="sourceVideo" :src="video.url" class="max-w-full max-h-full object-contain block" preload="auto" muted loop :crossorigin="video.url.startsWith('blob:') ? undefined : 'anonymous'" @loadedmetadata="onVideoMeta" @loadeddata="onVideoData" @error="onVideoError"></video>
 
                             <!-- 视频加载失败提示：通常是编码格式不受浏览器支持 -->
 
@@ -1542,9 +1594,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                         <div class="flex-1 min-w-[260px]">
 
-                          <div class="panel-title">{{ t('cropPreview') }}</div>
+                          <div class="panel-title"><span>{{ t('videoPreview') }}</span><HelpBtn :text="t('cropVideoPreviewHelp')" /></div>
 
-                          <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden flex items-center justify-center min-h-[280px]"><canvas ref="cropPreviewCanvas" class="max-w-full max-h-[360px]"></canvas></div>
+                          <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden flex items-center justify-center h-[360px]"><canvas ref="videoPreviewCanvas" class="max-w-full max-h-full object-contain"></canvas></div>
 
                         </div>
 
@@ -1572,47 +1624,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                       </div>
 
-                      <!-- 裁剪后视频实时预览面板：在选取的时间范围内循环播放并显示裁剪效果 -->
-
-                      <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
-
-                        <div class="panel-title"><span>{{ t('cropVideoPreview') }}</span><HelpBtn :text="t('cropVideoPreviewHelp')" /></div>
-
-                        <div class="flex gap-3 flex-wrap min-h-[280px]">
-
-                          <div class="flex-1 min-w-[260px]">
-
-                            <div class="bg-af-surface border border-af-rule rounded-lg overflow-hidden flex items-center justify-center h-[280px] relative">
-
-                              <canvas ref="videoPreviewCanvas" class="max-w-full max-h-full object-contain"></canvas>
-
-                              <div v-if="!videoCropPreviewPlaying" class="absolute inset-0 flex items-center justify-center bg-black/30 pointer-events-none">
-
-                                <span class="text-white text-sm">{{ t('clickPlayPreview') }}</span>
-
-                              </div>
-
-                            </div>
-
-                          </div>
-
-                          <div class="flex-1 min-w-[260px] flex flex-col justify-center gap-3">
-
-                            <button class="btn-primary w-fit" @click="toggleCropVideoPreview">{{ videoCropPreviewPlaying ? t('pausePreview') : t('playPreview') }}</button>
-
-                            <div class="text-xs text-af-muted space-y-1">
-
-                              <div>{{ t('previewRange') }}: {{ fmtFixed(video.rangeStart) }}s ~ {{ fmtFixed(video.rangeEnd) }}s</div>
-
-                              <div>{{ t('currentTime') }}: {{ fmtFixed(sourceVideo?.currentTime) }}s</div>
-
-                            </div>
-
-                          </div>
-
-                        </div>
-
-                      </div>
+                      <!-- 裁剪视频预览面板已移除，其实时画面合并到上方右侧的「视频预览」面板 -->
 
                       <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
 
@@ -1739,7 +1751,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                   <div v-if="video.step === 3" class="space-y-3">
 
-                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
+                    <div class="flex gap-3 flex-wrap items-start">
+
+                    <!-- 左侧：导出选项 -->
+                    <div class="flex-1 min-w-[300px] bg-af-bg border border-af-rule rounded-lg p-3.5">
 
                       <div class="panel-title"><span>{{ t('exportOptions') }}</span><HelpBtn :text="t('exportHelp')" /></div>
 
@@ -1798,7 +1813,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
                     </div>
 
-                    <div class="bg-af-bg border border-af-rule rounded-lg p-3.5">
+                    <!-- 右侧：导出预览（动画 + 静态精灵图） -->
+                    <div class="w-96 shrink-0 self-start bg-af-bg border border-af-rule rounded-lg p-3.5">
 
                       <div class="panel-title flex items-center justify-between">
                         <span>{{ t('exportPreview') }}</span>
@@ -1810,15 +1826,31 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
                         </div>
                       </div>
 
-                      <div class="preview-box min-h-[320px]">
+                      <div class="preview-box min-h-[320px] flex flex-col gap-3">
 
                         <video v-if="video.export.preview && video.export.format === 'video'" ref="exportPreviewVideo" :src="video.export.preview" class="max-w-full max-h-full object-contain" controls autoplay loop muted></video>
 
-                        <img v-else-if="video.export.preview" :src="video.export.preview" class="max-w-full max-h-full object-contain" />
+                        <!-- 序列帧格式：右侧动画预览 + 静态精灵图 -->
+                        <template v-else-if="(video.export.format === 'sprite' || video.export.format === 'gif' || video.export.format === 'zip') && video.frames.length">
+                          <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                              <span class="text-xs text-af-muted">{{ t('animPreview') }}</span>
+                              <button class="btn-secondary btn-sm" @click="toggleVideoExportAnim">{{ videoExportPlaying ? '⏸ ' + t('pause') : '▶ ' + t('play') }}</button>
+                            </div>
+                            <div class="bg-af-bg rounded border border-af-rule overflow-hidden">
+                              <canvas ref="videoExportAnimCanvas" class="block w-full" style="aspect-ratio: 1 / 1; image-rendering: pixelated;"></canvas>
+                            </div>
+                          </div>
+                          <ZoomableImage v-if="video.export.preview" :src="video.export.preview" />
+                        </template>
+
+                        <ZoomableImage v-else-if="video.export.preview" :src="video.export.preview" />
 
                         <span v-else class="text-af-muted text-sm">{{ t('exportPreviewHint') }}</span>
 
                       </div>
+
+                    </div>
 
                     </div>
 

@@ -124,7 +124,7 @@
             GitHub
           </a>
         </div>
-        <p class="mt-8 text-xs font-mono tracking-widest text-white/30 uppercase">当前版本 v0.7 · MIT License</p>
+        <p class="mt-8 text-xs font-mono tracking-widest text-white/30 uppercase">当前版本 v0.8.1 · MIT License</p>
       </div>
     </section>
 
